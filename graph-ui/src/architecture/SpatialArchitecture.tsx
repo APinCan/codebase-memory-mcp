@@ -5,7 +5,7 @@ import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import { graphNodeEvidence, useSelectionEvidence, type SelectionEvidenceListener } from '../galaxy/selection-evidence';
 import { ArchitectureScene } from './ArchitectureScene';
-import { buildSemanticGraph, semanticEntryPoints, type SemanticNode, type SemanticView } from './semantic-graph';
+import { buildSemanticGraph, semanticEntryPoints, type SemanticEdge, type SemanticNode, type SemanticView } from './semantic-graph';
 import { loadRouteGraph, type RouteGraphSnapshot } from './route-graph-source';
 import { areaLevels } from './repository-map';
 import { architectureText as text } from './strings';
@@ -50,6 +50,37 @@ const viewNotes: Record<SemanticView, string> = {
     hotspots: 'Inspect ranked symbols and their connections. Gravity wells grow with static fan-in; select a finding to read its measured signals.',
 };
 const relationKinds = ['CALLS', 'IMPORTS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'DATA_FLOWS'];
+
+/**
+ * What the selected part connects to, in both directions, busiest first (shown in the inspector).
+ * "Depends on" = edges that start at the part, "Used by" = edges that end at it.
+ * Each row selects that connection, which opens its source evidence in the same panel.
+ */
+function SelectedConnections({ nodeId, edges, labelOf, onPick }: {
+    nodeId: string; edges: SemanticEdge[]; labelOf: (id: string) => string; onPick: (edgeId: string) => void;
+}) {
+    const busiestFirst = (a: SemanticEdge, b: SemanticEdge) => b.count - a.count;
+    const outgoing = edges.filter(edge => edge.source === nodeId && edge.target !== nodeId).sort(busiestFirst);
+    const incoming = edges.filter(edge => edge.target === nodeId && edge.source !== nodeId).sort(busiestFirst);
+    const inside = edges.filter(edge => edge.source === nodeId && edge.target === nodeId).reduce((sum, edge) => sum + edge.count, 0);
+    if (!outgoing.length && !incoming.length) return <p className="spatial-muted">No indexed connections to other parts in this view.</p>;
+    // Bars share one scale (the busiest connection in either list), so their lengths compare across both lists.
+    const busiest = Math.max(...[...outgoing, ...incoming].map(edge => edge.count));
+    const list = (title: string, items: SemanticEdge[], otherEnd: (edge: SemanticEdge) => string) => items.length > 0 && <div className="spatial-links">
+        <h4>{title} · {items.length}</h4>
+        {items.slice(0, 5).map(edge => <button key={edge.id} onClick={() => onPick(edge.id)} title="Show the source evidence for this connection">
+            <span className="spatial-link-name">{labelOf(otherEnd(edge))}</span>
+            <span className="spatial-link-count">{edge.type.replaceAll('_', ' ').toLowerCase()} · {edge.count.toLocaleString()}</span>
+            <i style={{ width: `${Math.max(4, edge.count / busiest * 100)}%` }} />
+        </button>)}
+        {items.length > 5 && <small>{items.length - 5} more in the connections list below the map</small>}
+    </div>;
+    return <>
+        {list('Depends on', outgoing, edge => edge.target)}
+        {list('Used by', incoming, edge => edge.source)}
+        {inside > 0 && <small>{inside.toLocaleString()} relationships inside this part</small>}
+    </>;
+}
 
 export default function SpatialArchitecture({ project, generation, graph, overview, view, filter, active, graphNote, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, onView, onFilter, coverage, place: liftedPlace, onPlace, navigation }: Props) {
     const [place, changePlace] = useLiftedPlace<SpatialPlace>(liftedPlace, onPlace, () => ({ planar: false }));
@@ -126,6 +157,9 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
     const selectedHotspots = selectedNode ? hotspotsForNode(selectedNode, hotspotCatalog) : undefined;
     const nodesById = useMemo(() => new Map(model.nodes.map(node => [node.id, node])), [model.nodes]);
     const edges = selectedNode ? model.edges.filter(edge => edge.source === selectedNode.id || edge.target === selectedNode.id) : model.edges;
+    // The server may send only part of the graph; this says how much, wherever the map relies on it.
+    const sampled = graph.total_nodes > graph.nodes.length;
+    const sampleText = `${graph.nodes.length.toLocaleString()} of ${graph.total_nodes.toLocaleString()} indexed symbols`;
     const nodeEvidence = (node: SemanticNode) => ({ id: node.id, kind: node.kind, label: node.label, detail: node.detail,
         filePath: node.filePath, areaPath: node.areaPath, count: node.count, memberCount: node.members.length,
         members: node.members.slice(0, 24).map(graphNodeEvidence), omittedMembers: Math.max(0, node.members.length - 24) });
@@ -182,7 +216,8 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
         openSource(node);
     };
     return <section className="spatial-architecture" data-testid="spatial-architecture" aria-label="Spatial architecture explorer">
-        <div className="spatial-heading"><div><span className="spatial-eyebrow">Repository atlas / {view === 'entryPoints' ? 'entry points' : view}</span><h2>{model.title}</h2><p>{viewNotes[view]}</p></div>
+        {/* One compact line: title, a one-line hint (full text on hover) and the camera buttons, so the map gets the height. */}
+        <div className="spatial-heading"><div className="spatial-title"><h2>{model.title}</h2><p title={viewNotes[view]}>{viewNotes[view]}</p></div>
             <div className="spatial-camera-controls" role="group" aria-label="Map camera">
                 <button aria-pressed={!planar} onClick={() => changePlace({ planar: false })}>3D</button><button aria-pressed={planar} onClick={() => changePlace({ planar: true })}>Plan</button>
                 <button onClick={() => setResetKey(value => value + 1)}>{text.fitMap}</button>
@@ -207,16 +242,23 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
             {(view === 'overview' || view === 'dependencies') && <div className="spatial-relations" role="group" aria-label="Relationship types">
                 <button aria-pressed={!relations.length} onClick={() => setRelations([])}>All</button>{relationKinds.map(type => <button key={type} aria-pressed={relations.includes(type)} onClick={() => setRelations(current => current.includes(type) ? current.filter(item => item !== type) : [...current, type])}>{type.replaceAll('_', ' ').toLowerCase()}</button>)}
             </div>}
-        </div>
-        <div className="spatial-encoding-controls" aria-label="Map appearance">
-            {hasSourceBricks && <label>Height <select aria-label="Brick height" value={heightMetric} onChange={event => setPreferences({ brickHeight: event.target.value as 'lines' | 'uniform' })}><option value="lines">Source size</option><option value="uniform">Uniform</option></select></label>}
-            <label>Color <select aria-label="Brick color" value={colorMetric} onChange={event => setPreferences({ brickColor: event.target.value as 'language' | 'kind' })}><option value="language">Language</option><option value="kind">Node kind</option></select></label>
-            <label className="spatial-gravity-toggle"><input aria-label="Hotspot gravity" type="checkbox" checked={showHotspots} onChange={event => setPreferences({ hotspotGravity: event.target.checked })} />Hotspot gravity</label>
-            {(view === 'overview' || view === 'dependencies') && <label>Files <select aria-label="File visibility" value={fileVisibility} onChange={event => { setPreferences({ fileVisibility: event.target.value as typeof fileVisibility }); setSelection(undefined); setInventoryLimit(24); }}><option value="all">All known files</option><option value="connected">With connections</option><option value="unconnected">Without known connections</option></select></label>}
-            {colorMetric === 'language' && <div className="spatial-language-legend" aria-label="Language colors">{catalog.total.languages.slice(0, 5).map(language => <span key={language.name}><i style={{ background: language.color }} />{language.name}</span>)}{catalog.total.languages.length > 5 && <span>+{catalog.total.languages.length - 5} types</span>}</div>}
+            {/* Appearance settings are used rarely, so they sit in a drop-down instead of a second toolbar row. */}
+            <details className="spatial-view-options"><summary>View options</summary>
+            <div className="spatial-encoding-controls" aria-label="Map appearance">
+                {hasSourceBricks && <label>Height <select aria-label="Brick height" value={heightMetric} onChange={event => setPreferences({ brickHeight: event.target.value as 'lines' | 'uniform' })}><option value="lines">Source size</option><option value="uniform">Uniform</option></select></label>}
+                <label>Color <select aria-label="Brick color" value={colorMetric} onChange={event => setPreferences({ brickColor: event.target.value as 'language' | 'kind' })}><option value="language">Language</option><option value="kind">Node kind</option></select></label>
+                <label className="spatial-gravity-toggle"><input aria-label="Hotspot gravity" type="checkbox" checked={showHotspots} onChange={event => setPreferences({ hotspotGravity: event.target.checked })} />Hotspot gravity</label>
+                {(view === 'overview' || view === 'dependencies') && <label>Files <select aria-label="File visibility" value={fileVisibility} onChange={event => { setPreferences({ fileVisibility: event.target.value as typeof fileVisibility }); setSelection(undefined); setInventoryLimit(24); }}><option value="all">All known files</option><option value="connected">With connections</option><option value="unconnected">Without known connections</option></select></label>}
+            </div></details>
         </div>
         <div className="spatial-map-layout">
-            <div className="spatial-map"><SceneBoundary key={project}>
+            <div className="spatial-map">
+                {/* The legend sits on the map it explains, in the empty top-left corner. */}
+                <div className="spatial-map-legend">
+                    {colorMetric === 'language' && <div className="spatial-language-legend" aria-label="Language colors">{catalog.total.languages.slice(0, 5).map(language => <span key={language.name}><i style={{ background: language.color }} />{language.name}</span>)}{catalog.total.languages.length > 5 && <span>+{catalog.total.languages.length - 5} types</span>}</div>}
+                    {model.nodes.some(node => node.notLoaded) && <span className="spatial-legend-not-loaded"><i />Dashed: symbols not in the loaded sample</span>}
+                </div>
+                <SceneBoundary key={project}>
                 {model.nodes.length ? <ArchitectureScene model={model} selectedId={selectedNode?.id} selectedEdgeId={selectedEdge?.id} onSelect={selectNode}
                     onSelectEdge={id => { setSelection({ scope, edge: id }); setMemberLimit(5); }} onOpen={id => { const node = nodesById.get(id); if (node?.routePrefix) onFilter?.(node.routePrefix); else if (node && (node.kind === 'area' || node.kind === 'file')) openGroup(node); }} onClearSelection={clearScope} active={active} planar={planar} resetKey={resetKey} catalog={catalog} heightMetric={heightMetric} colorMetric={colorMetric} hotspots={hotspotCatalog} showHotspots={showHotspots}
                     adaptiveLabels={view === 'overview' || view === 'dependencies' || view === 'routes'} />
@@ -232,7 +274,11 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                         <small>{evidence.id === undefined ? 'Index relationship' : `Edge #${evidence.id}`}{evidence.strategy ? ` · ${evidence.strategy}` : ''}{evidence.via ? ` · ${evidence.via}` : ''}</small>
                     </article>)}</div>{selectedEdge.evidence.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More source evidence</button>}
                 </> : selectedNode ? <><span className="spatial-eyebrow">{selectedNode.kind === 'area' ? 'Inferred source area' : selectedNode.kind}</span><h3>{selectedNode.label}</h3><p>{selectedNode.detail}</p>
-                    {selectedMeasure && <details className="spatial-selection-details"><summary>{selectedMeasure.files.toLocaleString()} files · {selectedMeasure.lines?.toLocaleString() ?? "Unknown"} indexed lines</summary><SourceMetricsDetails measure={selectedMeasure} catalog={catalog} /></details>}
+                    {/* Say plainly why there are no numbers, instead of showing zeros. */}
+                    {selectedNode.notLoaded ? <p className="spatial-not-loaded" role="note">The index lists files here, but none of their symbols are in the loaded sample ({sampleText}). Its connections and size cannot be drawn: the counts are missing, not zero.</p>
+                        : <SelectedConnections nodeId={selectedNode.id} edges={edges} labelOf={id => nodesById.get(id)?.label ?? id}
+                            onPick={id => { setSelection({ scope, edge: id }); setMemberLimit(5); }} />}
+                    {selectedMeasure && <details className="spatial-selection-details"><summary>{selectedMeasure.files.toLocaleString()} {selectedMeasure.files === 1 ? 'file' : 'files'} · {selectedMeasure.lines === undefined ? selectedNode.notLoaded ? 'line count not loaded' : 'line count unknown' : `${selectedMeasure.lines.toLocaleString()} indexed lines`}</summary><SourceMetricsDetails measure={selectedMeasure} catalog={catalog} /></details>}
                     {selectedHotspots && <details className="spatial-hotspot-details"><summary>{selectedHotspots.findings.length} hotspot findings · peak fan-in {selectedHotspots.maxFanIn ?? 'unknown'}</summary><p>Static incoming references, not runtime frequency.</p>{selectedHotspots.findings.slice(0, memberLimit).map(finding => <article key={hotspotIdentity(finding)}><button disabled={!finding.filePath} onClick={() => onNavigate(finding.filePath!, finding.line, finding.name)}>{finding.name}</button><div>{hotspotSignals(finding).map(signal => <span key={signal}>{signal}</span>)}</div></article>)}{selectedHotspots.findings.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More hotspot findings</button>}</details>}
                     {(selectedNode.kind === 'area' || selectedNode.kind === 'file') && <button className="spatial-primary" onClick={() => openGroup(selectedNode)}>Open {selectedNode.kind === 'area' ? 'area' : 'file symbols'} →</button>}
                     {selectedNode.routePrefix && onFilter && <button className="spatial-primary" onClick={() => onFilter(selectedNode.routePrefix!)}>{text.showRoutes(selectedNode.count)}</button>}
@@ -247,10 +293,10 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                     {view === 'hotspots' ? <><p>Grouped by source area. Outside dependents are distinct files with direct incoming relationships in the loaded graph.</p><div className="spatial-area-summary" aria-label="Hotspots by source area">{areas.slice(0, 5).map(area => <button key={area.path} aria-pressed={hotspotArea === area.path} onClick={() => { changePlace({ hotspotArea: area.path }); setSelection(undefined); setResetKey(value => value + 1); }}><strong>{area.path}</strong><small>{area.findings} findings · {area.files} files</small><small>{area.dependentFiles} outside dependent files</small></button>)}</div>{areas.length > 5 && <details className="spatial-selection-details"><summary>{areas.length - 5} more areas</summary><div className="spatial-area-summary">{areas.slice(5).map(area => <button key={area.path} onClick={() => { changePlace({ hotspotArea: area.path }); setSelection(undefined); setResetKey(value => value + 1); }}><strong>{area.path}</strong><small>{area.findings} findings · {area.dependentFiles} outside dependent files</small></button>)}</div></details>}</>
                         : <p>Select a part or connection to inspect it. Open an area to explore its files.</p>}
                 </>}
-                <details className="spatial-node-list"><summary>Browse map · {model.nodes.length} parts</summary>{model.nodes.map(node => <button key={node.id} aria-pressed={selectedNode?.id === node.id} onClick={() => selectNode(node.id)}><span>{node.label}</span><small>{node.kind} · {node.count}</small></button>)}</details>
+                <details className="spatial-node-list"><summary>Browse map · {model.nodes.length} parts</summary>{model.nodes.map(node => <button key={node.id} aria-pressed={selectedNode?.id === node.id} onClick={() => selectNode(node.id)}><span>{node.label}</span><small>{node.kind} · {node.notLoaded ? 'not loaded' : node.count}</small></button>)}</details>
             </aside>
         </div>
-        <div className="spatial-bottom"><span>{model.nodes.length} parts · {model.edges.length} connections</span><span>{model.omittedNodes || model.omittedEdges ? 'Partial map · open an area to see more' : 'Select to inspect · double-click to explore'}</span></div>
+        <div className="spatial-bottom"><span>{model.nodes.length} parts · {model.edges.length} connections{sampled ? ` · built from a sample of ${sampleText}` : ''}</span><span>{model.omittedNodes || model.omittedEdges ? 'Partial map · open an area to see more' : 'Select to inspect · double-click to explore'}</span></div>
         {view === 'routes' && !routeSnapshot && <p role="status" className="spatial-notice">{routeReading?.key === routeKey && routeReading.error ? `Connections unavailable: ${routeReading.error}` : 'Reading indexed endpoint connections…'}</p>}
         <details className="spatial-map-details"><summary>Browse files, connections and map details</summary>
         <details className="spatial-file-inventory"><summary>File inventory · {catalog.files.size.toLocaleString()} known files</summary>

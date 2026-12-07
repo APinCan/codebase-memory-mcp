@@ -74,3 +74,10 @@
     .architecture-scene-guide { left: 8px; bottom: 8px; font-size: 9px; gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) { .architecture-node-label { transition: none; } }
+
+/* A part whose symbols are not in the loaded graph sample: dashed outline and muted text,
+   so it reads as "not loaded" rather than as an empty part. */
+.architecture-node-label.is-not-loaded { border-style: dashed; color: var(--arch-label-muted); }
+
+/* Link-count badge on a part connected to the selection ("×2,851"): how many relationships tie it to the selected part. */
+.architecture-node-title .architecture-node-links { display:inline-block; flex-shrink:0; margin:0; padding:1px 5px; border-radius:4px; background:#1d3a32; color:#85f0c3; font:10px/1.35 var(--atlas-mono, monospace); font-variant-numeric:tabular-nums; }

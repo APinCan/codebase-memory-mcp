@@ -28,6 +28,12 @@ export interface SemanticNode {
     routePrefix?: string;
     /** What the chip shows when the full label would read like a neighbour's; the tooltip keeps the full label. */
     shortLabel?: string;
+    /**
+     * True when the index lists files for this area or file, but the loaded graph is a truncated
+     * sample that holds none of their symbols. The map then says "not loaded" instead of
+     * "0 indexed nodes", because zero here means "not sampled", not "nothing there".
+     */
+    notLoaded?: boolean;
 }
 export interface SemanticEvidence {
     source: GraphNode;
@@ -561,8 +567,16 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
                 groups.set(id, group); nodeGroups.set(outside.id, id);
             }
         }
-        nodes = [...groups.values()].map(node => ({ ...node, members: node.members.sort(nodeOrder),
-            detail: node.detail || `${new Set([...node.members.map(member => member.file_path), ...(inventory.get(node.id) ?? [])]).size} files · ${node.count} indexed nodes` }));
+        // The server may return only part of the graph (total_nodes counts everything it holds).
+        const sampled = graph.total_nodes > graph.nodes.length;
+        nodes = [...groups.values()].map(node => {
+            const files = new Set([...node.members.map(member => member.file_path), ...(inventory.get(node.id) ?? [])]).size;
+            const fileText = `${files} ${files === 1 ? 'file' : 'files'}`;
+            // Known files but no symbols in a truncated sample: the symbols were not loaded, they are not absent.
+            const notLoaded = sampled && node.count === 0 && files > 0 && (node.kind === 'area' || node.kind === 'file');
+            return { ...node, members: node.members.sort(nodeOrder), ...(notLoaded ? { notLoaded } : {}),
+                detail: node.detail || (notLoaded ? `${fileText} · symbols not in the loaded sample` : `${fileText} · ${node.count} indexed nodes`) };
+        });
         edges = aggregate(scopedEvidence, node => nodeGroups.get(node.id));
         if (options.view === 'dependencies') title = options.filePath ?? options.areaPath ?? 'Dependencies between source areas';
     }

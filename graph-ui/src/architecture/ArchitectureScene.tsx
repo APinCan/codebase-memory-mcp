@@ -122,7 +122,8 @@ function Relationship({ edge, geometry, selected, emphasized, dimmed, showLabel,
             <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
         <mesh raycast={() => null}>
-            <tubeGeometry args={[curve, 24, selected ? 0.11 : emphasized ? 0.085 : 0.055, 4, false]} />
+            {/* Connections of the selected or hovered part are drawn about twice as thick, so they stand out. */}
+            <tubeGeometry args={[curve, 24, selected ? 0.16 : emphasized ? 0.12 : 0.055, 4, false]} />
             <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
         </mesh>
         {showLabel && !dimmed && <Html position={labelPosition} center zIndexRange={[30, 20]}>
@@ -134,8 +135,10 @@ function Relationship({ edge, geometry, selected, emphasized, dimmed, showLabel,
     </group>;
 }
 
-function ArchitectureNode({ node, selected, highlighted, dimmed, labelVisible = true, onSelect, onOpen, onHover }: {
+function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labelVisible = true, onSelect, onOpen, onHover }: {
     node: RenderNode; selected: boolean; highlighted: boolean; dimmed: boolean;
+    /** Relationships between this part and the selected part (both directions); unset when not connected. */
+    linkCount?: number;
     labelVisible?: boolean;
     onSelect: () => void; onHover: (id?: string) => void;
     onOpen?: () => void;
@@ -179,15 +182,18 @@ function ArchitectureNode({ node, selected, highlighted, dimmed, labelVisible = 
             <meshBasicMaterial color={SCENE_PALETTE.selected} transparent opacity={0.85} depthWrite={false} />
         </mesh>}
         <Html position={[0, labelY, 0]} center zIndexRange={selected ? [60, 50] : [20, 10]}>
-            <button type="button" className={`architecture-node-label${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${labelVisible ? '' : ' is-hidden'}`}
+            <button type="button" className={`architecture-node-label${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${labelVisible ? '' : ' is-hidden'}${node.notLoaded ? ' is-not-loaded' : ''}`}
                 data-kind={node.kind} aria-pressed={selected} onClick={onSelect} onDoubleClick={onOpen}
                 data-node-id={node.id} data-position={node.position.join(',')} data-label-visible={labelVisible}
                 data-lines={measure?.lines} data-height={size[1]} data-language={measure?.languages[0]?.name} data-gravity={node.gravity ?? 0} data-size-percent={node.sizePercent} data-gravity-percent={node.gravityPercent}
                 onPointerEnter={() => onHover(node.id)} onPointerLeave={() => onHover()}
                 title={`${node.label}${path && path !== node.label ? `\n${path}` : ''}\n${node.detail}${measure ? `\n${lineText}\n${measure.languages.map(language => language.name).join(', ')} (from file types)` : ''}`}>
                 {selected && <span className="architecture-node-kind"><i style={{ background: color }} />{node.kindLabel ?? (node.kind === 'area' ? 'Source area' : node.kind)}</span>}
-                <span className="architecture-node-title"><strong>{node.hotspot && <span className="architecture-hotspot-mark" title={`${node.hotspot.findings.length} ranked hotspots; strongest measured fan-in ${node.hotspot.maxFanIn ?? 'unavailable'}${node.gravityPercent === undefined ? '' : `; gravity ${Number(node.gravityPercent.toFixed(1))}%`}`}>◉ </span>}{node.shortLabel ?? node.label}</strong>{!measure && node.gravityPercent !== undefined && <small className="architecture-node-size" title="Gravity relative to strongest hotspot">{node.gravityPercent > 0 && node.gravityPercent < 0.1 ? '<0.1' : Number(node.gravityPercent.toFixed(1))}%</small>}</span>
-                {selected && measure && <span className="architecture-node-metric"><i style={{ background: color }} />{measure.lines === undefined ? '?' : `${measure.measuredFiles < measure.files ? '≥' : ''}${Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(measure.lines)}`} lines{mixed ? ' · mixed' : ''}</span>}
+                <span className="architecture-node-title"><strong>{node.hotspot && <span className="architecture-hotspot-mark" title={`${node.hotspot.findings.length} ranked hotspots; strongest measured fan-in ${node.hotspot.maxFanIn ?? 'unavailable'}${node.gravityPercent === undefined ? '' : `; gravity ${Number(node.gravityPercent.toFixed(1))}%`}`}>◉ </span>}{node.shortLabel ?? node.label}</strong>{linkCount !== undefined && <small className="architecture-node-links" title={`${linkCount.toLocaleString()} indexed relationships with the selected part (both directions)`}>×{linkCount.toLocaleString()}</small>}{!measure && node.gravityPercent !== undefined && <small className="architecture-node-size" title="Gravity relative to strongest hotspot">{node.gravityPercent > 0 && node.gravityPercent < 0.1 ? '<0.1' : Number(node.gravityPercent.toFixed(1))}%</small>}</span>
+                {selected && measure && <span className="architecture-node-metric"><i style={{ background: color }} />{measure.lines === undefined
+                    // No line count: say why in words instead of showing "? lines".
+                    ? node.notLoaded ? 'lines not loaded' : 'lines unknown'
+                    : `${measure.measuredFiles < measure.files ? '≥' : ''}${Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(measure.lines)} lines`}{mixed ? ' · mixed' : ''}</span>}
                 {selected && <span className="architecture-node-detail">{node.detail}</span>}
             </button>
         </Html>
@@ -208,8 +214,11 @@ const folderPriority = (a: SemanticPlatform, b: SemanticPlatform) => Number(b.id
  * chip and no other name lies: the chips are placed first, then each folder
  * name takes a free corner of its platform or hides.
  */
-function SceneLabels({ model, priorityId, selectedId, cull, onVisible, onFolders }: {
-    model: RenderGraph; priorityId?: string; selectedId?: string; cull: boolean;
+function SceneLabels({ model, priorityId, selectedId, preferredIds, cull, onVisible, onFolders }: {
+    model: RenderGraph; priorityId?: string; selectedId?: string;
+    /** Parts connected to the selection: their labels claim space before unrelated ones. */
+    preferredIds?: ReadonlySet<string>;
+    cull: boolean;
     onVisible: (ids: Set<string>) => void; onFolders: (spots: Map<string, number>) => void;
 }) {
     const { camera, size, gl, events, invalidate } = useThree();
@@ -220,7 +229,8 @@ function SceneLabels({ model, priorityId, selectedId, cull, onVisible, onFolders
     const boxes = useRef(new Map<string, LabelBox>());
     const folderBoxes = useRef(new Map<string, { width: number; height: number }>());
     const attempts = useRef(0);
-    useEffect(() => { boxes.current.clear(); folderBoxes.current.clear(); attempts.current = 0; }, [model]);
+    // A new selection adds link-count badges to some labels, so their sizes are measured again too.
+    useEffect(() => { boxes.current.clear(); folderBoxes.current.clear(); attempts.current = 0; }, [model, selectedId]);
     useFrame(() => {
         const platforms = model.platforms ?? [];
         const unmeasured = () => model.nodes.some(node => !boxes.current.has(node.id)) || platforms.some(platform => !folderBoxes.current.has(platform.id));
@@ -237,8 +247,9 @@ function SceneLabels({ model, priorityId, selectedId, cull, onVisible, onFolders
         }
         // A measured label may overlap a neighbour by its padding, never by its text.
         const inset = labelInset(boxes.current.values());
-        // Hotspot wells, then larger parts, claim their label space first.
-        const chips: SceneChip[] = [...model.nodes].sort((a, b) => (b.gravity ?? 0) - (a.gravity ?? 0) || b.count - a.count).map(node => {
+        // Neighbours of the selection first (so you can read what it connects to), then hotspot wells, then larger parts.
+        const preferred = (node: RenderNode) => Number(preferredIds?.has(node.id) ?? false);
+        const chips: SceneChip[] = [...model.nodes].sort((a, b) => preferred(b) - preferred(a) || (b.gravity ?? 0) - (a.gravity ?? 0) || b.count - a.count).map(node => {
             const point = new Vector3(...node.position).add(new Vector3(0, dimensions(node)[1] + 7, 0)).project(camera);
             const box = boxes.current.get(node.id);
             return { id: node.id, x: (point.x + 1) * size.width / 2, y: (1 - point.y) * size.height / 2,
@@ -370,6 +381,18 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
         }
         return ids;
     }, [model.edges, focusId, focusEdgeId]);
+    // With a part selected, every connected part shows how many relationships link it to the selection ("×2,851").
+    // The badge sits on that part's own label, which the label layout already keeps free of overlaps.
+    const linkCounts = useMemo(() => {
+        const counts = new Map<string, number>();
+        if (!selectedId) return counts;
+        for (const edge of model.edges) {
+            if (edge.source === edge.target) continue;
+            const other = edge.source === selectedId ? edge.target : edge.target === selectedId ? edge.source : undefined;
+            if (other) counts.set(other, (counts.get(other) ?? 0) + edge.count);
+        }
+        return counts;
+    }, [model.edges, selectedId]);
     const pulsePaths = useMemo(() => model.edges.flatMap(edge => {
         const geometry = edgeGeometry.get(edge.id);
         if (!geometry || !isDirectedEdge(edge.type)) return [];
@@ -401,7 +424,7 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
                     dimmed={related.size > 0 && !emphasized} onSelect={() => onSelectEdge(edge.id)} onHover={setHoveredEdgeId} />;
             })}
             <EdgePulseLayer paths={pulsePaths} active={active} />
-            {model.nodes.map(node => <ArchitectureNode key={node.id} node={node}
+            {model.nodes.map(node => <ArchitectureNode key={node.id} node={node} linkCount={linkCounts.get(node.id)}
                 selected={node.id === selectedId} highlighted={related.has(node.id)} dimmed={related.size > 0 && !related.has(node.id)}
                 labelVisible={(!adaptiveLabels && model.view !== 'hotspots') || visibleHotspotLabels === undefined || visibleHotspotLabels.has(node.id) || node.id === selectedId || (adaptiveLabels && node.id === hoveredId)}
                 onSelect={() => onSelect(node.id)} onOpen={onOpen ? () => onOpen(node.id) : undefined} onHover={setHoveredId} />)}
@@ -410,7 +433,7 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
                 touches={{ ONE: planar ? TOUCH.PAN : TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
                 minZoom={0.15} maxZoom={60} rotateSpeed={0.5} zoomSpeed={0.8} maxPolarAngle={SCENE_MAX_TILT} zoomToCursor />
             <FitArchitecture model={model} planar={planar} resetKey={resetKey} controls={controls} active={active} />
-            <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} cull={adaptiveLabels || model.view === 'hotspots'} onVisible={setVisibleHotspotLabels} onFolders={setFolderSpotsShown} />
+            <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} preferredIds={related} cull={adaptiveLabels || model.view === 'hotspots'} onVisible={setVisibleHotspotLabels} onFolders={setFolderSpotsShown} />
         </Canvas>
         <div className="architecture-scene-guide" aria-hidden="true"><span>{planar ? 'PLAN' : '3D MAP'}</span>{planar ? 'Drag to pan · Scroll to zoom' : 'Drag to orbit · Right-drag to pan · Scroll to zoom'}</div>
     </div>;

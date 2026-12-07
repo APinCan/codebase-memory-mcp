@@ -454,3 +454,23 @@ it('shows percent-encoded route paths as people read them and keeps reserved cha
     expect(readableRoute('/broken/%E0%A4%A')).toBe('/broken/%E0%A4%A');
     expect(readableRoute('/plain/')).toBe('/plain/');
 });
+
+describe('areas missing from a truncated graph sample', () => {
+    it('says "not in the loaded sample" instead of "0 indexed nodes" when the server sent only part of the graph', () => {
+        // The server kept 4 of 100 symbols; "tests" has known files, but none of its symbols made it into the sample.
+        const sample: GraphData = { ...fixture, total_nodes: 100 };
+        const model = buildSemanticGraph(sample, { view: 'overview', knownFiles: ['tests/a.test.ts', 'tests/b.test.ts'] });
+        const tests = model.nodes.find(item => item.id === 'area:tests')!;
+        expect(tests.notLoaded).toBe(true);
+        expect(tests.detail).toBe('2 files · symbols not in the loaded sample');
+        // Areas that do have symbols in the sample keep their count.
+        expect(model.nodes.filter(item => item.count > 0).every(item => !item.notLoaded)).toBe(true);
+    });
+
+    it('keeps a real zero (and a singular "file") when the graph is complete', () => {
+        const model = buildSemanticGraph(fixture, { view: 'overview', knownFiles: ['tests/a.test.ts'] });
+        const tests = model.nodes.find(item => item.id === 'area:tests')!;
+        expect(tests.notLoaded).toBeUndefined();
+        expect(tests.detail).toBe('1 file · 0 indexed nodes');
+    });
+});

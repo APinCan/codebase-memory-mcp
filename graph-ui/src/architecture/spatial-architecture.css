@@ -1,21 +1,25 @@
-.spatial-architecture { --spatial-line: var(--arch-line, #27443e); --spatial-muted: var(--arch-muted, #91ada7); margin: 20px 0 28px; border: 1px solid var(--spatial-line); border-radius: 14px; background: var(--arch-panel); overflow: hidden; color: var(--arch-text); }
-.spatial-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding:24px 24px 18px; }
+.spatial-architecture { --spatial-line: var(--arch-line, #27443e); --spatial-muted: var(--arch-muted, #91ada7); margin: 12px 0 16px; border: 1px solid var(--spatial-line); border-radius: 14px; background: var(--arch-panel); overflow: hidden; color: var(--arch-text);
+    /* The map fills the window height minus what sits above and below it (header, tabs, toolbar, status bar). */
+    --spatial-map-height: max(380px, calc(100dvh - 330px)); }
+.spatial-heading { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:12px 20px; }
+/* Title and one-line hint side by side; the hint is cut with an ellipsis and keeps its full text as a tooltip. */
+.spatial-title { display:flex; align-items:baseline; gap:14px; min-width:0; flex:1; }
 .spatial-eyebrow { color:#6be7ba; font: 11px/1.5 var(--atlas-mono, monospace); text-transform:uppercase; letter-spacing: .14em; }
-.atlas-architecture .spatial-heading h2 { margin:6px 0; font-size:24px; font-weight:550; letter-spacing:-.035em; text-transform:none; }
-.spatial-heading p { margin:8px 0 0; max-width:740px; font-size:13px; line-height:1.6; color:var(--spatial-muted); }
+.atlas-architecture .spatial-heading h2 { margin:0; font-size:19px; white-space:nowrap; font-weight:550; letter-spacing:-.035em; text-transform:none; }
+.spatial-heading p { margin:0; min-width:0; font-size:12px; line-height:1.5; color:var(--spatial-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .spatial-architecture button, .spatial-architecture select { color:inherit; border:1px solid var(--spatial-line); border-radius:5px; background:var(--arch-panel-raised); padding:7px 10px; font:inherit; font-size:12px; cursor:pointer; }
 .spatial-architecture button:hover, .spatial-architecture button[aria-pressed=true] { color:#85f0c3; background:#17332e; border-color:#449e7b; }
 .spatial-architecture button:focus-visible, .spatial-architecture select:focus-visible, .spatial-architecture summary:focus-visible { outline:2px solid var(--atlas-cyan); outline-offset:3px; }
 .spatial-architecture button:disabled { opacity:.5; cursor:default; }
 .spatial-camera-controls { display:flex; gap:4px; flex-shrink:0; }
-.spatial-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 20px; border-block:1px solid var(--spatial-line); }
+.spatial-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:9px 20px; border-block:1px solid var(--spatial-line); }
 .spatial-controls nav, .spatial-controls label, .spatial-relations { display:flex; gap:7px; align-items:center; font-size:12px; }
 .spatial-controls nav { min-width:0; flex-wrap:wrap; }
 .spatial-controls select { max-width:min(48vw,500px); }
 .spatial-relations { flex-wrap:wrap; }
 .spatial-relations button { font-size:10px; padding:5px 7px; }
 .spatial-map-layout { display:grid; grid-template-columns:minmax(0, 1fr) 300px; }
-.spatial-map { position:relative; height:clamp(490px,55vh,720px); min-width:0; background:var(--arch-background); overflow:hidden; }
+.spatial-map { position:relative; height:var(--spatial-map-height); min-width:0; background:var(--arch-background); overflow:hidden; }
 .spatial-map-caption { position:absolute; pointer-events:none; bottom:0; left:0; right:0; display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; background:linear-gradient(transparent,var(--arch-background)); color:var(--arch-muted); padding:30px 18px 14px; font-size:10px; }
 .spatial-map .architecture-scene-guide { display:none; }
 .spatial-map .architecture-node-label:not(.is-selected) { padding:5px 7px; min-width:0; max-width:112px; background:var(--arch-label); }
@@ -29,7 +33,7 @@
 .spatial-hotspot-details article button { text-align:left; overflow-wrap:anywhere; }
 .spatial-hotspot-details article > div { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
 .spatial-hotspot-details article span { color:#dfc39f; background:#30271e; border:1px solid #574430; border-radius:4px; padding:3px 5px; font-size:10px; }
-.spatial-inspector { padding:20px; min-width:0; max-height:clamp(490px,55vh,720px); overflow:auto; border-left:1px solid var(--spatial-line); background:var(--arch-panel-raised); }
+.spatial-inspector { padding:20px; min-width:0; max-height:var(--spatial-map-height); overflow:auto; border-left:1px solid var(--spatial-line); background:var(--arch-panel-raised); }
 .spatial-inspector h3 { font-size:18px; font-weight:500; overflow-wrap:anywhere; margin:10px 0; }
 .spatial-inspector h3 span { color:#6be7ba; }
 .spatial-inspector h4 { margin:20px 0 10px; font-size:11px; text-transform:uppercase; letter-spacing:.1em; color:#91ada7; }
@@ -93,3 +97,31 @@
 .spatial-area-summary button { text-align:left; padding:11px; overflow-wrap:anywhere; }
 .spatial-area-summary strong { font-size:12px; font-weight:550; }
 .spatial-hotspot-details { padding:8px 0; }
+
+/* "View options" drop-down: the appearance settings open in a small panel under the button. */
+.spatial-view-options { position:relative; }
+.spatial-architecture .spatial-view-options > summary { list-style:none; padding:7px 10px; border:1px solid var(--spatial-line); border-radius:5px; background:var(--arch-panel-raised); color:var(--arch-text); }
+.spatial-view-options > summary::-webkit-details-marker { display:none; }
+.spatial-view-options > summary::after { content:" ▾"; color:var(--spatial-muted); }
+.spatial-view-options[open] > summary { border-color:#449e7b; color:#85f0c3; }
+.spatial-view-options .spatial-encoding-controls { position:absolute; right:0; top:calc(100% + 6px); z-index:20; flex-direction:column; align-items:flex-start;
+    width:max-content; padding:12px 14px; border:1px solid var(--spatial-line); border-radius:8px; box-shadow:0 8px 24px #02080599; }
+
+/* Legend drawn over the map's top-left corner; it never takes clicks away from the map. */
+.spatial-map-legend { position:absolute; top:12px; left:16px; z-index:2; display:flex; flex-direction:column; gap:6px; pointer-events:none; font-size:10px; color:var(--spatial-muted); }
+.spatial-map-legend .spatial-language-legend { margin-left:0; }
+.spatial-legend-not-loaded { display:flex; align-items:center; gap:6px; }
+.spatial-legend-not-loaded i { width:14px; height:9px; border:1px dashed var(--spatial-muted); border-radius:2px; }
+
+/* Inspector: "Depends on" / "Used by" lists. Each row has a thin bar whose length shows how busy the connection is. */
+.spatial-links { margin:14px 0 6px; }
+.spatial-inspector .spatial-links h4 { margin:0 0 6px; }
+.spatial-architecture .spatial-links button { position:relative; display:flex; justify-content:space-between; align-items:baseline; gap:8px; width:100%; margin:3px 0; text-align:left; overflow:hidden; }
+.spatial-link-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.spatial-link-count { flex-shrink:0; color:var(--spatial-muted); font-size:10px; font-variant-numeric:tabular-nums; }
+.spatial-links button i { position:absolute; left:0; bottom:0; height:2px; background:#449e7b; }
+
+/* Shown instead of zeros when the selected part's symbols were not loaded. */
+.spatial-inspector .spatial-not-loaded { margin:12px 0; padding:10px 12px; border:1px dashed #6d6a52; border-radius:6px; color:#d7be8b; background:#2a261c55; }
+/* A label with a link-count badge needs room for name and badge on one line. */
+.spatial-map .architecture-node-label:not(.is-selected):has(.architecture-node-links) { max-width:180px; }
