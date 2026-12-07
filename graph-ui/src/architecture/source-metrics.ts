@@ -145,14 +145,15 @@ export function sourceNodeSizePercent(node: SemanticNode, catalog: SourceCatalog
 }
 
 /**
- * Line counts at which a brick gains a floor: 100, 200, 500, 1k, 2k, 5k, ... 1M.
- * Each floor roughly doubles the size, so a 200-line file and a million-line folder
- * fit on one map and the floors can still be counted. The steps are the same in
- * every scope, so "6 floors" means the same size wherever it is seen.
+ * Line counts at which a brick gains a floor: 100, 300, 1K, 3K, 10K, 30K, 100K, 300K, 1M.
+ * Each floor stands for about three times the size of the one below, so a 200-line
+ * file and a million-line folder fit on one map with at most ten floors, few enough
+ * to count. The steps are the same in every scope, so "6 floors" means the same size
+ * wherever it is seen.
  */
-export const FLOOR_STEPS = [100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000] as const;
+export const FLOOR_STEPS = [100, 300, 1_000, 3_000, 10_000, 30_000, 100_000, 300_000, 1_000_000] as const;
 /** Scene height of one floor (the slab plus the gap above it). */
-export const FLOOR_HEIGHT = 0.95;
+export const FLOOR_HEIGHT = 1.7;
 
 /** Floors for a line count: 1 below 100 lines, one more for each step reached; undefined when unmeasured. */
 export function sourceFloors(lines: number | undefined): number | undefined {
@@ -162,7 +163,7 @@ export function sourceFloors(lines: number | undefined): number | undefined {
 
 const compactLines = (lines: number) => Intl.NumberFormat('en', { notation: 'compact' }).format(lines);
 
-/** The line range a floor count stands for: 1 → "under 100 lines", 6 → "2K-5K lines", 14 → "1M+ lines". */
+/** The line range a floor count stands for: 1 → "under 100 lines", 6 → "10K-30K lines", 10 → "1M+ lines". */
 export function floorRange(floors: number): string {
     const below = FLOOR_STEPS[floors - 2], above = FLOOR_STEPS[floors - 1];
     if (below === undefined) return `under ${compactLines(FLOOR_STEPS[0])} lines`;

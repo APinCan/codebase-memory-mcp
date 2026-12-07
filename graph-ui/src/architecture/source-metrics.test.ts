@@ -61,17 +61,17 @@ describe('source size and language encoding', () => {
         const area = buildSemanticGraph(nested, { view: 'overview', areaPath: 'django' }).nodes.find(item => item.id === 'area:django/contrib')!;
         expect(measureSourceNode(area, catalog)?.lines).toBe(500);
     });
-    it('adds one floor at each 1-2-5 size step, from one floor to fourteen', () => {
-        expect([0, 99, 100, 199, 200, 999, 1000, 20_215, 96_000, 1_000_000, 1e12].map(sourceFloors)).toEqual([1, 1, 2, 2, 3, 4, 5, 9, 10, 14, 14]);
+    it('adds one floor at each step of about three times, from one floor to ten', () => {
+        expect([0, 99, 100, 299, 300, 999, 1000, 20_215, 96_000, 1_000_000, 1e12].map(sourceFloors)).toEqual([1, 1, 2, 2, 3, 3, 4, 6, 7, 10, 10]);
         expect(sourceFloors(NaN)).toBeUndefined();
         expect(sourceFloors(-1)).toBeUndefined();
         expect(sourceFloors(Infinity)).toBeUndefined();
     });
     it('names the line range each floor count stands for', () => {
         expect(floorRange(1)).toBe('under 100 lines');
-        expect(floorRange(2)).toBe('100-200 lines');
-        expect(floorRange(8)).toBe('10K-20K lines');
-        expect(floorRange(14)).toBe('1M+ lines');
+        expect(floorRange(2)).toBe('100-300 lines');
+        expect(floorRange(6)).toBe('10K-30K lines');
+        expect(floorRange(10)).toBe('1M+ lines');
     });
     it('gives source bricks floors on one scale everywhere, with root files and outside areas flat', () => {
         const input: GraphData = { nodes: [node(1, 'django/db/models.py', 'Module', 1, 1000), node(2, 'django/utils/text.py', 'Module', 1, 250),
@@ -81,9 +81,9 @@ describe('source size and language encoding', () => {
         const catalog = collectSourceMetrics(input);
         const model = buildSemanticGraph(input, { view: 'overview', areaPath: 'django' });
         const bricks = scopeBricks(model.nodes, item => measureSourceNode(item, catalog)?.lines);
-        // 1,000 lines reach the 1K step (5 floors); 250 lines reach 200 (3 floors); 50 lines stay on one floor.
-        expect(bricks.get('area:django/db')).toEqual({ floors: 5, height: 5 * FLOOR_HEIGHT });
-        expect(bricks.get('area:django/utils')).toEqual({ floors: 3, height: 3 * FLOOR_HEIGHT });
+        // 1,000 lines reach the 1K step (4 floors); 250 lines reach 100 (2 floors); 50 lines stay on one floor.
+        expect(bricks.get('area:django/db')).toEqual({ floors: 4, height: 4 * FLOOR_HEIGHT });
+        expect(bricks.get('area:django/utils')).toEqual({ floors: 2, height: 2 * FLOOR_HEIGHT });
         expect(bricks.get('file:django/shortcuts.py')).toEqual({ floors: 1, height: FLOOR_HEIGHT });
         // A file without a measured size stays low and floorless instead of looking small.
         expect(bricks.get('area:django/conf')).toEqual({ height: 0.65 });

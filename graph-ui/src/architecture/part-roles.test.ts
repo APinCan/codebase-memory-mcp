@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { partRole } from './part-roles';
+import type { GraphData, GraphNode } from '../galaxy/types';
+import { buildSemanticGraph } from './semantic-graph';
+import { collectSourceMetrics } from './source-metrics';
+import { nodeRole, partRole } from './part-roles';
 
 describe('part roles: similar parts share a colour', () => {
     it('reads test folders and test files from their names, whatever the language', () => {
@@ -26,5 +29,11 @@ describe('part roles: similar parts share a colour', () => {
         expect(partRole('notes', 'Markdown')).toBe('other');
         expect(partRole('assets', 'Unknown')).toBe('other');
         expect(partRole('assets')).toBe('other');
+    });
+    it('lets the code decide when data files outweigh it, as in a front end with a big lock file', () => {
+        const module = (id: number, path: string, lines: number): GraphNode => ({ id, label: 'Module', name: path, file_path: path, start_line: 1, end_line: lines, x: 0, y: 0, z: 0, size: 1, color: '' });
+        const graph: GraphData = { nodes: [module(1, 'web/package-lock.json', 9000), module(2, 'web/src/app.ts', 400)], edges: [], total_nodes: 2 };
+        const area = buildSemanticGraph(graph, { view: 'overview' }).nodes.find(node => node.id === 'area:web')!;
+        expect(nodeRole(area, collectSourceMetrics(graph))).toBe('product');
     });
 });

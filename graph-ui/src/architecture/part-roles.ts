@@ -30,6 +30,7 @@ const DOCS_PATH = /(^|\/)(docs?|documentation)(\/|$)/i;
 // Without a telling name, the main file type decides.
 const TOOLING_TYPES = new Set(['Shell', 'PowerShell', 'YAML', 'TOML', 'JSON', 'Makefile', 'Dockerfile', 'CMake']);
 const DOC_TYPES = new Set(['Markdown', 'MDX', 'Text']);
+const DATA_TYPES = new Set([...DOC_TYPES, 'JSON', 'YAML', 'TOML', 'XML', 'Unknown']);
 
 /**
  * The role of a folder or file.
@@ -49,6 +50,9 @@ export function partRole(path: string, mainLanguage?: string): PartRole {
 export function nodeRole(node: SemanticNode, catalog?: SourceCatalog): PartRole | undefined {
     const path = node.kind === 'area' ? node.areaPath : node.kind === 'file' ? node.filePath : undefined;
     if (!path) return undefined;
-    const mainLanguage = (catalog && measureSourceNode(node, catalog)?.languages[0]?.name) ?? sourceLanguage(path);
-    return partRole(path, mainLanguage);
+    // Data and prose files (lock files, fixtures, docs) often outweigh the code beside them, so
+    // the largest code type decides when there is one: graph-ui is TypeScript, not its JSON.
+    const languages = (catalog && measureSourceNode(node, catalog)?.languages) || [];
+    const main = languages.find(language => !DATA_TYPES.has(language.name)) ?? languages[0];
+    return partRole(path, main?.name ?? sourceLanguage(path));
 }

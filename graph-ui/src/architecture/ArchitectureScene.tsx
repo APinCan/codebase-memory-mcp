@@ -53,6 +53,15 @@ function dimensions(node: RenderNode): [number, number, number] {
     return [3.2, 3.2, 3.2];
 }
 
+/**
+ * Each name chip stands on the top of its brick: anchored just above the roof and
+ * lifted by its own height plus a few pixels on screen, so it never covers the
+ * brick (and its floors) at any zoom.
+ */
+const LABEL_GAP = 6;
+const labelAnchorY = (node: RenderNode) => dimensions(node)[1] + 0.3;
+const LABEL_STYLE = { transform: `translate3d(-50%, calc(-100% - ${LABEL_GAP}px), 0)` };
+
 function centerOf(node: RenderNode): Vector3 {
     return new Vector3(...node.position).add(new Vector3(0, dimensions(node)[1] / 2, 0));
 }
@@ -153,8 +162,8 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
 }) {
     const color = node.tint ?? PALETTE[node.kind];
     const fill = useMemo(() => new Color(SCENE_PALETTE.body).lerp(new Color(color), selected ? 0.5 : highlighted ? 0.42 : 0.34), [color, selected, highlighted]);
+    const lighterFill = useMemo(() => fill.clone().lerp(new Color(color), 0.35), [fill, color]);
     const size = dimensions(node);
-    const labelY = size[1] + 7;
     const measure = node.measure;
     const lineText = measure?.lines === undefined ? 'Lines unavailable'
         : `${measure.measuredFiles < measure.files ? '≥ ' : ''}${measure.lines.toLocaleString()} indexed lines`;
@@ -173,6 +182,12 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             transparent opacity={dimmed ? 0.14 : selected ? 0.7 : highlighted ? 0.62 : 0.52} depthWrite={false} />
         <Edges color={selected ? SCENE_PALETTE.selected : color} transparent opacity={dimmed ? 0.12 : selected ? 1 : highlighted ? 0.85 : 0.6} />
     </>;
+    const lighterBody = <>
+        <meshStandardMaterial color={lighterFill} roughness={0.85} metalness={0.05}
+            emissive={color} emissiveIntensity={selected ? 0.08 : highlighted ? 0.035 : 0.008}
+            transparent opacity={dimmed ? 0.14 : selected ? 0.8 : highlighted ? 0.72 : 0.64} depthWrite={false} />
+        <Edges color={selected ? SCENE_PALETTE.selected : color} transparent opacity={dimmed ? 0.12 : selected ? 1 : highlighted ? 0.85 : 0.6} />
+    </>;
     return <group position={node.position}>
         <mesh position={[0, size[1] / 2, 0]}
             onClick={event => { event.stopPropagation(); onSelect(); }}
@@ -185,10 +200,10 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             {/* With floors this box only catches the pointer; the floors below draw the brick. */}
             {floors ? <meshBasicMaterial transparent opacity={0} depthWrite={false} /> : body}
         </mesh>
-        {/* One slab per floor with a small gap between them, so the floors can be counted. */}
+        {/* One slab per floor with a gap between them, so the floors can be counted; every other floor is a shade lighter. */}
         {Array.from({ length: floors }, (_, floor) => <mesh key={floor} position={[0, (floor + 0.5) * FLOOR_HEIGHT, 0]} raycast={() => null}>
-            <boxGeometry args={[size[0], FLOOR_HEIGHT - 0.22, size[2]]} />
-            {body}
+            <boxGeometry args={[size[0], FLOOR_HEIGHT - 0.45, size[2]]} />
+            {floor % 2 ? lighterBody : body}
         </mesh>)}
         {roofLanguages.map(language => {
             const width = size[0] * (measure?.lines ? language.lines : language.files) / roofTotal;
@@ -201,7 +216,7 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             <ringGeometry args={[Math.max(size[0], size[2]) * 0.65, Math.max(size[0], size[2]) * 0.65 + 0.12, 64]} />
             <meshBasicMaterial color={SCENE_PALETTE.selected} transparent opacity={0.85} depthWrite={false} />
         </mesh>}
-        <Html position={[0, labelY, 0]} center zIndexRange={selected ? [60, 50] : [20, 10]}>
+        <Html position={[0, labelAnchorY(node), 0]} style={LABEL_STYLE} zIndexRange={selected ? [60, 50] : [20, 10]}>
             <button type="button" className={`architecture-node-label${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${labelVisible ? '' : ' is-hidden'}${node.notLoaded ? ' is-not-loaded' : ''}`}
                 data-kind={node.kind} aria-pressed={selected} onClick={onSelect} onDoubleClick={onOpen}
                 data-node-id={node.id} data-position={node.position.join(',')} data-label-visible={labelVisible}
@@ -270,11 +285,14 @@ function SceneLabels({ model, priorityId, selectedId, preferredIds, cull, onVisi
         // Neighbours of the selection first (so you can read what it connects to), then hotspot wells, then larger parts.
         const preferred = (node: RenderNode) => Number(preferredIds?.has(node.id) ?? false);
         const chips: SceneChip[] = [...model.nodes].sort((a, b) => preferred(b) - preferred(a) || (b.gravity ?? 0) - (a.gravity ?? 0) || b.count - a.count).map(node => {
-            const point = new Vector3(...node.position).add(new Vector3(0, dimensions(node)[1] + 7, 0)).project(camera);
+            const point = new Vector3(...node.position).add(new Vector3(0, labelAnchorY(node), 0)).project(camera);
             const box = boxes.current.get(node.id);
-            return { id: node.id, x: (point.x + 1) * size.width / 2, y: (1 - point.y) * size.height / 2,
+            const height = box?.height ?? 38;
+            // The chip sits above its anchor (see LABEL_STYLE); the selected one reserves 96 px for its extra rows.
+            const shownHeight = node.id === selectedId ? 96 : height;
+            return { id: node.id, x: (point.x + 1) * size.width / 2, y: (1 - point.y) * size.height / 2 - LABEL_GAP - shownHeight / 2,
                 width: box?.width ?? Math.min(178, Math.max(78, (node.shortLabel ?? node.label).length * 7 + (node.gravityPercent === undefined ? 26 : 68))),
-                height: box?.height ?? 38, measured: Boolean(box) };
+                height, measured: Boolean(box) };
         });
         const names: SecondaryLabel[] = [...platforms].sort(folderPriority).map(platform => {
             const measured = folderBoxes.current.get(platform.id);

@@ -52,36 +52,51 @@ const viewNotes: Record<SemanticView, string> = {
 };
 const relationKinds = ['CALLS', 'IMPORTS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'DATA_FLOWS'];
 const compact = (lines: number) => Intl.NumberFormat('en', { notation: 'compact' }).format(lines);
-/** "1, then +1 at 100 · 200 · 500 · 1K · 2K · 5K … lines": the first steps of FLOOR_STEPS. */
+/** "1, then +1 at 100 · 300 · 1K · 3K · 10K · 30K … lines": the first steps of FLOOR_STEPS. */
 const floorStepsText = `1, then +1 at ${FLOOR_STEPS.slice(0, 6).map(compact).join(' · ')} … lines`;
+
+/** All relationships between the selected part and one other part, in one direction. */
+interface PartLinks { id: string; edges: SemanticEdge[]; total: number }
+
+/** Groups relationships by the part at their other end (calls, imports and usage to one part make one row), busiest part first. */
+function linksByPart(edges: SemanticEdge[], otherEnd: (edge: SemanticEdge) => string): PartLinks[] {
+    const parts = new Map<string, PartLinks>();
+    for (const edge of [...edges].sort((a, b) => b.count - a.count)) {
+        const part = parts.get(otherEnd(edge)) ?? { id: otherEnd(edge), edges: [], total: 0 };
+        part.edges.push(edge); part.total += edge.count;
+        parts.set(part.id, part);
+    }
+    return [...parts.values()].sort((a, b) => b.total - a.total);
+}
 
 /**
  * What the selected part connects to, in both directions, busiest first (shown in the inspector).
  * "Depends on" = edges that start at the part, "Used by" = edges that end at it.
- * Each row selects that connection, which opens its source evidence in the same panel.
+ * Each row is one other part with its relationship kinds; it selects the busiest of them,
+ * which opens its source evidence in the same panel.
  */
 function SelectedConnections({ nodeId, edges, labelOf, onPick }: {
     nodeId: string; edges: SemanticEdge[]; labelOf: (id: string) => string; onPick: (edgeId: string) => void;
 }) {
-    const busiestFirst = (a: SemanticEdge, b: SemanticEdge) => b.count - a.count;
-    const outgoing = edges.filter(edge => edge.source === nodeId && edge.target !== nodeId).sort(busiestFirst);
-    const incoming = edges.filter(edge => edge.target === nodeId && edge.source !== nodeId).sort(busiestFirst);
+    const outgoing = linksByPart(edges.filter(edge => edge.source === nodeId && edge.target !== nodeId), edge => edge.target);
+    const incoming = linksByPart(edges.filter(edge => edge.target === nodeId && edge.source !== nodeId), edge => edge.source);
     const inside = edges.filter(edge => edge.source === nodeId && edge.target === nodeId).reduce((sum, edge) => sum + edge.count, 0);
     if (!outgoing.length && !incoming.length) return <p className="spatial-muted">No indexed connections to other parts in this view.</p>;
-    // Bars share one scale (the busiest connection in either list), so their lengths compare across both lists.
-    const busiest = Math.max(...[...outgoing, ...incoming].map(edge => edge.count));
-    const list = (title: string, items: SemanticEdge[], otherEnd: (edge: SemanticEdge) => string) => items.length > 0 && <div className="spatial-links">
-        <h4>{title} · {items.length}</h4>
-        {items.slice(0, 5).map(edge => <button key={edge.id} onClick={() => onPick(edge.id)} title="Show the source evidence for this connection">
-            <span className="spatial-link-name">{labelOf(otherEnd(edge))}</span>
-            <span className="spatial-link-count">{edge.type.replaceAll('_', ' ').toLowerCase()} · {edge.count.toLocaleString()}</span>
-            <i style={{ width: `${Math.max(4, edge.count / busiest * 100)}%` }} />
+    // Bars share one scale (the busiest part in either list), so their lengths compare across both lists.
+    const busiest = Math.max(...[...outgoing, ...incoming].map(part => part.total));
+    const kinds = (part: PartLinks) => part.edges.map(edge => `${edge.type.replaceAll('_', ' ').toLowerCase()} ${edge.count.toLocaleString()}`).join(' · ');
+    const list = (title: string, parts: PartLinks[]) => parts.length > 0 && <div className="spatial-links">
+        <h4>{title} · {parts.length} {parts.length === 1 ? 'part' : 'parts'}</h4>
+        {parts.slice(0, 5).map(part => <button key={part.id} onClick={() => onPick(part.edges[0]!.id)} title="Show the source evidence for the busiest of these relationships">
+            <span className="spatial-link-name">{labelOf(part.id)}</span>
+            <span className="spatial-link-count">{kinds(part)}</span>
+            <i style={{ width: `${Math.max(4, part.total / busiest * 100)}%` }} />
         </button>)}
-        {items.length > 5 && <small>{items.length - 5} more in the connections list below the map</small>}
+        {parts.length > 5 && <small>{parts.length - 5} more in the connections list below the map</small>}
     </div>;
     return <>
-        {list('Depends on', outgoing, edge => edge.target)}
-        {list('Used by', incoming, edge => edge.source)}
+        {list('Depends on', outgoing)}
+        {list('Used by', incoming)}
         {inside > 0 && <small>{inside.toLocaleString()} relationships inside this part</small>}
     </>;
 }
@@ -263,7 +278,7 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                 <div className="spatial-map-legend">
                     {colorMetric === 'language' && <div className="spatial-language-legend" aria-label="Language colors">{catalog.total.languages.slice(0, 5).map(language => <span key={language.name}><i style={{ background: language.color }} />{language.name}</span>)}{catalog.total.languages.length > 5 && <span>+{catalog.total.languages.length - 5} types</span>}</div>}
                     {shownRoles.length > 0 && <div className="spatial-language-legend" aria-label="Role colors">{shownRoles.map(role => <span key={role}><i style={{ background: PART_ROLES[role].color }} />{PART_ROLES[role].label}</span>)}</div>}
-                    {/* Floors count size in 1-2-5 steps; the selected label and the tooltip give each brick's exact range. */}
+                    {/* Floors count size in steps of about three times; the selected label and the tooltip give each brick's range. */}
                     {hasSourceBricks && heightMetric === 'lines' && <span className="spatial-legend-floors"><i />Floors: {floorStepsText}</span>}
                     {model.nodes.some(node => node.notLoaded) && <span className="spatial-legend-not-loaded"><i />Dashed: symbols not in the loaded sample</span>}
                 </div>

@@ -119,9 +119,10 @@
 /* Inspector: "Depends on" / "Used by" lists. Each row has a thin bar whose length shows how busy the connection is. */
 .spatial-links { margin:14px 0 6px; }
 .spatial-inspector .spatial-links h4 { margin:0 0 6px; }
-.spatial-architecture .spatial-links button { position:relative; display:flex; justify-content:space-between; align-items:baseline; gap:8px; width:100%; margin:3px 0; text-align:left; overflow:hidden; }
+.spatial-architecture .spatial-links button { position:relative; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:2px 8px; width:100%; margin:3px 0; text-align:left; overflow:hidden; }
 .spatial-link-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.spatial-link-count { flex-shrink:0; color:var(--spatial-muted); font-size:10px; font-variant-numeric:tabular-nums; }
+/* Several relationship kinds may share a row; they wrap under the name when the panel is narrow. */
+.spatial-link-count { flex-shrink:0; margin-left:auto; text-align:right; color:var(--spatial-muted); font-size:10px; font-variant-numeric:tabular-nums; }
 .spatial-links button i { position:absolute; left:0; bottom:0; height:2px; background:#449e7b; }
 
 /* Shown instead of zeros when the selected part's symbols were not loaded. */
