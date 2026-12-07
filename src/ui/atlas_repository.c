@@ -10,9 +10,34 @@
 #define MAP_LABELS \
     "('File','Module','Function','Method','Class','Interface','Struct','Enum','Route')"
 #define MAP_RELATIONS "('CALLS','IMPORTS','USAGE','INHERITS','IMPLEMENTS','DATA_FLOWS')"
-#define MAP_SELECTED                                                 \
-    "SELECT id FROM nodes WHERE project=?1 AND label IN " MAP_LABELS \
-    " ORDER BY file_path,id LIMIT 20000"
+/* The map keeps at most this many nodes; the rest are counted but not sent. */
+#define MAP_NODE_LIMIT 20000
+
+/*
+ * Which nodes the map keeps when the project has more than the limit (?2).
+ *
+ * Taking the first N by path filled the sample with the alphabetically early
+ * folders and left later ones (src/store, tests, ...) with no nodes at all, so
+ * the map drew them as empty. Instead the nodes take turns:
+ *   - between top-level folders: every folder gives one node per round, so a
+ *     small folder keeps all of its nodes and big folders share the rest;
+ *   - between the files of a folder: every file gives its first node before
+ *     any file gives its second, so every file is represented early;
+ *   - inside a file: the Module (whose line range measures the file) first,
+ *     then the File node, types and routes, then functions in source order.
+ * Ties fall back to the id, so the same index always yields the same sample.
+ */
+#define MAP_SELECTED                                                                \
+    "WITH candidates AS (SELECT id,coalesce(file_path,'') AS path,"                 \
+    "CASE WHEN instr(coalesce(file_path,''),'/')>0 "                                \
+    "THEN substr(file_path,1,instr(file_path,'/')-1) ELSE '' END AS folder,"        \
+    "row_number() OVER (PARTITION BY file_path ORDER BY CASE label "                \
+    "WHEN 'Module' THEN 0 WHEN 'File' THEN 1 WHEN 'Function' THEN 3 WHEN 'Method' " \
+    "THEN 3 ELSE 2 END,start_line,id) AS file_turn "                                \
+    "FROM nodes WHERE project=?1 AND label IN " MAP_LABELS "),"                     \
+    "ranked AS (SELECT id,folder,row_number() OVER (PARTITION BY folder "           \
+    "ORDER BY file_turn,path,id) AS folder_turn FROM candidates) "                  \
+    "SELECT id FROM ranked ORDER BY folder_turn,folder,id LIMIT ?2"
 
 static void map_text(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, sqlite3_stmt *st,
                      int col) {
@@ -22,8 +47,12 @@ static void map_text(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, 
 }
 
 char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
+    return cbm_atlas_repository_json_limited(store, project, MAP_NODE_LIMIT);
+}
+
+char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project, int max_nodes) {
     sqlite3 *db = cbm_store_get_db(store);
-    if (!db || !project)
+    if (!db || !project || max_nodes < 1)
         return NULL;
     /* Counts, edges, source locations and generation describe one WAL snapshot. */
     if (sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) != SQLITE_OK)
@@ -70,11 +99,11 @@ char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
                            "properties,'$.is_entry'),0),"
                            "coalesce(json_extract(properties,'$.is_test'),0),"
                            "coalesce(json_extract(properties,'$.is_exported'),0) "
-                           "FROM nodes WHERE project=?1 AND label IN " MAP_LABELS
-                           " ORDER BY file_path,id LIMIT 20000",
+                           "FROM nodes WHERE id IN (" MAP_SELECTED ") ORDER BY file_path,id",
                            -1, &st, NULL) != SQLITE_OK)
         goto fail;
     sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, max_nodes);
     int rc;
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
         yyjson_mut_val *node = yyjson_mut_obj(doc);
@@ -112,6 +141,7 @@ char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
             -1, &st, NULL) != SQLITE_OK)
         goto fail;
     sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, max_nodes);
     int count = 0;
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
         if (++count > 100000)
@@ -132,7 +162,7 @@ char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
         goto fail;
     sqlite3_finalize(st);
     st = NULL;
-    yyjson_mut_obj_add_bool(doc, root, "nodes_truncated", total_nodes > 20000);
+    yyjson_mut_obj_add_bool(doc, root, "nodes_truncated", total_nodes > max_nodes);
     yyjson_mut_obj_add_bool(doc, root, "edges_truncated",
                             count > 100000 || total_edges > (int64_t)yyjson_mut_arr_size(edges));
     yyjson_mut_obj_add_str(

@@ -111,6 +111,9 @@
 .spatial-map-legend { position:absolute; top:12px; left:16px; z-index:2; display:flex; flex-direction:column; gap:6px; pointer-events:none; font-size:10px; color:var(--spatial-muted); }
 .spatial-map-legend .spatial-language-legend { margin-left:0; }
 .spatial-legend-not-loaded { display:flex; align-items:center; gap:6px; }
+/* A tiny three-floor brick: the floors drawn on the map. */
+.spatial-legend-floors { display:flex; align-items:center; gap:6px; }
+.spatial-legend-floors i { width:10px; height:11px; background:repeating-linear-gradient(to top, var(--spatial-muted) 0 3px, transparent 3px 4px); opacity:.8; }
 .spatial-legend-not-loaded i { width:14px; height:9px; border:1px dashed var(--spatial-muted); border-radius:2px; }
 
 /* Inspector: "Depends on" / "Used by" lists. Each row has a thin bar whose length shows how busy the connection is. */

@@ -144,21 +144,44 @@ export function sourceNodeSizePercent(node: SemanticNode, catalog: SourceCatalog
     return Math.min(1, lines / reference) * 100;
 }
 
-/** Bounded square-root scale keeps smaller files visible with a distinct height spread. */
-export function sourceBrickHeight(lines: number | undefined, referenceLines: number): number {
-    if (lines === undefined || !Number.isFinite(lines) || lines < 0) return 0.65;
-    const reference = Number.isFinite(referenceLines) ? Math.max(1, referenceLines) : 1;
-    return 1.5 + 12.5 * Math.sqrt(Math.min(1, lines / reference));
+/**
+ * Line counts at which a brick gains a floor: 100, 200, 500, 1k, 2k, 5k, ... 1M.
+ * Each floor roughly doubles the size, so a 200-line file and a million-line folder
+ * fit on one map and the floors can still be counted. The steps are the same in
+ * every scope, so "6 floors" means the same size wherever it is seen.
+ */
+export const FLOOR_STEPS = [100, 200, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000] as const;
+/** Scene height of one floor (the slab plus the gap above it). */
+export const FLOOR_HEIGHT = 0.95;
+
+/** Floors for a line count: 1 below 100 lines, one more for each step reached; undefined when unmeasured. */
+export function sourceFloors(lines: number | undefined): number | undefined {
+    if (lines === undefined || !Number.isFinite(lines) || lines < 0) return undefined;
+    return 1 + FLOOR_STEPS.filter(step => lines >= step).length;
 }
 
+const compactLines = (lines: number) => Intl.NumberFormat('en', { notation: 'compact' }).format(lines);
+
+/** The line range a floor count stands for: 1 → "under 100 lines", 6 → "2K-5K lines", 14 → "1M+ lines". */
+export function floorRange(floors: number): string {
+    const below = FLOOR_STEPS[floors - 2], above = FLOOR_STEPS[floors - 1];
+    if (below === undefined) return `under ${compactLines(FLOOR_STEPS[0])} lines`;
+    return above === undefined ? `${compactLines(below)}+ lines` : `${compactLines(below)}-${compactLines(above)} lines`;
+}
+
+export interface Brick { height: number; floors?: number }
+
 /**
- * Brick heights compare the bricks of one scope with each other. Root files
- * are the flat baseline; outside areas are context and stay flat as well, so
- * neither sets the scale.
+ * Height and floors of the source bricks on a map. Root files are the flat
+ * baseline and outside areas are context: neither gets floors. A brick whose
+ * size is unknown stays low and floorless, so it is never read as small.
  */
-export function scopeBrickHeights(nodes: SemanticNode[], lines: (node: SemanticNode) => number | undefined): Map<string, number> {
+export function scopeBricks(nodes: SemanticNode[], lines: (node: SemanticNode) => number | undefined): Map<string, Brick> {
     const rootFiles = (node: SemanticNode) => node.kind === 'area' && node.areaPath === '(root)';
     const bricks = nodes.filter(node => (node.kind === 'area' || node.kind === 'file') && !node.external);
-    const reference = Math.max(1, ...bricks.filter(node => !rootFiles(node)).map(node => lines(node) ?? 0));
-    return new Map(bricks.map(node => [node.id, rootFiles(node) ? 0.35 : sourceBrickHeight(lines(node), reference)]));
+    return new Map(bricks.map(node => {
+        const floors = rootFiles(node) ? undefined : sourceFloors(lines(node));
+        const brick: Brick = floors ? { height: floors * FLOOR_HEIGHT, floors } : { height: rootFiles(node) ? 0.35 : 0.65 };
+        return [node.id, brick];
+    }));
 }

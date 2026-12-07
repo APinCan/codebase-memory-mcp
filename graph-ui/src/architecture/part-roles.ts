@@ -1,0 +1,54 @@
+/**
+ * What a part of the repository is for, so that similar parts share one colour on the map.
+ *
+ * There are three coloured groups and a grey one. Three is the most a 3D map can carry:
+ * any two bricks may stand side by side there, and only these three hues stay apart for
+ * every pair, colour-blind viewers included (checked with the dataviz palette validator
+ * against the scene background). Every brick also carries its name, so the colour
+ * groups the parts and never has to identify one on its own.
+ */
+import type { SemanticNode } from './semantic-graph';
+import { measureSourceNode, sourceLanguage, type SourceCatalog } from './source-metrics';
+
+export type PartRole = 'product' | 'tests' | 'tooling' | 'other';
+
+export const PART_ROLES: Record<PartRole, { label: string; color: string }> = {
+    product: { label: 'Product code', color: '#338ced' },
+    tests: { label: 'Tests', color: '#e76624' },
+    tooling: { label: 'Build & tooling', color: '#00a888' },
+    other: { label: 'Docs & other', color: '#8e9b95' },
+};
+
+/** Legend order: the group most of a repository falls into first. */
+export const ROLE_ORDER: PartRole[] = ['product', 'tests', 'tooling', 'other'];
+
+// Names say the most. "tests", "test_ui.c", "a.test.ts", "test-infrastructure" are tests;
+// "latest.c" or "testing.c" are not (the word must stand between separators).
+const TEST_PATH = /(^|[/._-])(tests?|specs?|__tests__|testdata|fixtures?|e2e)([/._-]|$)/i;
+const TOOLING_PATH = /(^|\/)(scripts?|tools?|\.github|\.gitlab|\.circleci|ci|deploy|docker|packaging)(\/|$)/i;
+const DOCS_PATH = /(^|\/)(docs?|documentation)(\/|$)/i;
+// Without a telling name, the main file type decides.
+const TOOLING_TYPES = new Set(['Shell', 'PowerShell', 'YAML', 'TOML', 'JSON', 'Makefile', 'Dockerfile', 'CMake']);
+const DOC_TYPES = new Set(['Markdown', 'MDX', 'Text']);
+
+/**
+ * The role of a folder or file.
+ * @param path  the folder or file path, e.g. "src/store" or "tests/test_ui.c"
+ * @param mainLanguage  its most common file type by lines (from source-metrics), if known
+ */
+export function partRole(path: string, mainLanguage?: string): PartRole {
+    if (TEST_PATH.test(path)) return 'tests';
+    if (TOOLING_PATH.test(path)) return 'tooling';
+    if (DOCS_PATH.test(path)) return 'other';
+    if (!mainLanguage || mainLanguage === 'Unknown' || DOC_TYPES.has(mainLanguage)) return 'other';
+    if (TOOLING_TYPES.has(mainLanguage)) return 'tooling';
+    return 'product';
+}
+
+/** The role of a folder or file brick on the map; other parts (symbols, routes) have none. */
+export function nodeRole(node: SemanticNode, catalog?: SourceCatalog): PartRole | undefined {
+    const path = node.kind === 'area' ? node.areaPath : node.kind === 'file' ? node.filePath : undefined;
+    if (!path) return undefined;
+    const mainLanguage = (catalog && measureSourceNode(node, catalog)?.languages[0]?.name) ?? sourceLanguage(path);
+    return partRole(path, mainLanguage);
+}

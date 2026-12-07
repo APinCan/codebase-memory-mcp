@@ -9,7 +9,8 @@ import { buildSemanticGraph, semanticEntryPoints, type SemanticEdge, type Semant
 import { loadRouteGraph, type RouteGraphSnapshot } from './route-graph-source';
 import { areaLevels } from './repository-map';
 import { architectureText as text } from './strings';
-import { collectSourceMetrics, measureSourceNode } from './source-metrics';
+import { collectSourceMetrics, FLOOR_STEPS, measureSourceNode } from './source-metrics';
+import { nodeRole, PART_ROLES, ROLE_ORDER } from './part-roles';
 import SourceMetricsDetails from './SourceMetricsDetails';
 import type { CoverageIndex } from '../app/tree-model';
 import { buildHotspotGraph, collectHotspots, hotspotsForNode, hotspotSignals, hotspotIdentity } from './hotspot-map';
@@ -50,6 +51,9 @@ const viewNotes: Record<SemanticView, string> = {
     hotspots: 'Inspect ranked symbols and their connections. Gravity wells grow with static fan-in; select a finding to read its measured signals.',
 };
 const relationKinds = ['CALLS', 'IMPORTS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'DATA_FLOWS'];
+const compact = (lines: number) => Intl.NumberFormat('en', { notation: 'compact' }).format(lines);
+/** "1, then +1 at 100 · 200 · 500 · 1K · 2K · 5K … lines": the first steps of FLOOR_STEPS. */
+const floorStepsText = `1, then +1 at ${FLOOR_STEPS.slice(0, 6).map(compact).join(' · ')} … lines`;
 
 /**
  * What the selected part connects to, in both directions, busiest first (shown in the inspector).
@@ -146,6 +150,8 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
         routes: overview.routes, routeSnapshot, knownFiles: [...catalog.files.keys()], visibleFiles, groupRoutes: true, hideTestRoutes: !includeTestRoutes,
     }), [graph, view, areaPath, filePath, currentEntry?.id, depth, filter, relations, overview.routes, overview.entryPoints, routeSnapshot, catalog, visibleFiles, focusedHotspots, includeTestRoutes]);
     const hasSourceBricks = model.nodes.some(node => node.kind === 'area' || node.kind === 'file');
+    // The role groups present on this map, for the legend (same rule the scene colours by).
+    const shownRoles = useMemo(() => colorMetric !== 'role' ? [] : ROLE_ORDER.filter(role => model.nodes.some(node => nodeRole(node, catalog) === role)), [colorMetric, model.nodes, catalog]);
     const scope = `${project}:${generation ?? ''}:${model.scopeKey}:${view}:${filter}:${hotspotArea ?? ''}`;
     const selectedNode = selection?.scope === scope ? model.nodes.find(node => node.id === selection.node) : undefined;
     const selectedEdge = selection?.scope === scope ? model.edges.find(edge => edge.id === selection.edge) : undefined;
@@ -246,7 +252,7 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
             <details className="spatial-view-options"><summary>View options</summary>
             <div className="spatial-encoding-controls" aria-label="Map appearance">
                 {hasSourceBricks && <label>Height <select aria-label="Brick height" value={heightMetric} onChange={event => setPreferences({ brickHeight: event.target.value as 'lines' | 'uniform' })}><option value="lines">Source size</option><option value="uniform">Uniform</option></select></label>}
-                <label>Color <select aria-label="Brick color" value={colorMetric} onChange={event => setPreferences({ brickColor: event.target.value as 'language' | 'kind' })}><option value="language">Language</option><option value="kind">Node kind</option></select></label>
+                <label>Color <select aria-label="Brick color" value={colorMetric} onChange={event => setPreferences({ brickColor: event.target.value as 'role' | 'language' | 'kind' })}><option value="role">Role</option><option value="language">Language</option><option value="kind">Node kind</option></select></label>
                 <label className="spatial-gravity-toggle"><input aria-label="Hotspot gravity" type="checkbox" checked={showHotspots} onChange={event => setPreferences({ hotspotGravity: event.target.checked })} />Hotspot gravity</label>
                 {(view === 'overview' || view === 'dependencies') && <label>Files <select aria-label="File visibility" value={fileVisibility} onChange={event => { setPreferences({ fileVisibility: event.target.value as typeof fileVisibility }); setSelection(undefined); setInventoryLimit(24); }}><option value="all">All known files</option><option value="connected">With connections</option><option value="unconnected">Without known connections</option></select></label>}
             </div></details>
@@ -256,6 +262,9 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                 {/* The legend sits on the map it explains, in the empty top-left corner. */}
                 <div className="spatial-map-legend">
                     {colorMetric === 'language' && <div className="spatial-language-legend" aria-label="Language colors">{catalog.total.languages.slice(0, 5).map(language => <span key={language.name}><i style={{ background: language.color }} />{language.name}</span>)}{catalog.total.languages.length > 5 && <span>+{catalog.total.languages.length - 5} types</span>}</div>}
+                    {shownRoles.length > 0 && <div className="spatial-language-legend" aria-label="Role colors">{shownRoles.map(role => <span key={role}><i style={{ background: PART_ROLES[role].color }} />{PART_ROLES[role].label}</span>)}</div>}
+                    {/* Floors count size in 1-2-5 steps; the selected label and the tooltip give each brick's exact range. */}
+                    {hasSourceBricks && heightMetric === 'lines' && <span className="spatial-legend-floors"><i />Floors: {floorStepsText}</span>}
                     {model.nodes.some(node => node.notLoaded) && <span className="spatial-legend-not-loaded"><i />Dashed: symbols not in the loaded sample</span>}
                 </div>
                 <SceneBoundary key={project}>
@@ -312,7 +321,7 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
             {!edges.length && <p>No matching indexed connections in this view.</p>}{edges.map(edge => <button key={edge.id} aria-pressed={selectedEdge?.id === edge.id} onClick={() => { setSelection({ scope, edge: edge.id }); setMemberLimit(5); }}>
                 <span>{nodesById.get(edge.source)?.label} → {nodesById.get(edge.target)?.label}</span><small>{edge.type} · {edge.count}</small></button>)}
         </div></details>
-        <p className="spatial-measure-note">Height represents source size; color follows file type. Gravity represents static fan-in. {catalog.total.measuredFiles.toLocaleString()} / {catalog.total.files.toLocaleString()} files have line measurements{catalog.partial ? '; totals cover measured files only' : ''}.</p>
+        <p className="spatial-measure-note">{heightMetric === 'lines' ? `Height counts source size in floors: ${floorStepsText}.` : 'Heights are uniform.'} {colorMetric === 'role' ? 'Color groups parts by role, from folder and file names, then the main file type.' : colorMetric === 'language' ? 'Color follows file type.' : 'Color follows node kind.'} Gravity represents static fan-in. {catalog.total.measuredFiles.toLocaleString()} / {catalog.total.files.toLocaleString()} files have line measurements{catalog.partial ? '; totals cover measured files only' : ''}.</p>
         {graphNote && <details className="spatial-coverage"><summary>Index coverage and limits</summary><p>{graphNote}</p></details>}
         </details>
     </section>;

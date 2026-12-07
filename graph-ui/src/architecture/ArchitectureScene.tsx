@@ -4,7 +4,8 @@ import { Edges, Html, OrbitControls, OrthographicCamera } from '@react-three/dre
 import { Box3, Color, CubicBezierCurve3, MOUSE, TOUCH, OrthographicCamera as ThreeOrthographicCamera, QuadraticBezierCurve3, Vector2, Vector3 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { SemanticEdge, SemanticGraph, SemanticNode, SemanticPlatform } from './semantic-graph';
-import { languageColor, measureSourceNode, scopeBrickHeights, sourceLanguage, sourceNodeSizePercent, type SourceCatalog, type SourceMeasure } from './source-metrics';
+import { floorRange, FLOOR_HEIGHT, languageColor, measureSourceNode, scopeBricks, sourceLanguage, sourceNodeSizePercent, type SourceCatalog, type SourceMeasure } from './source-metrics';
+import { nodeRole, PART_ROLES, type PartRole } from './part-roles';
 import { gravityPercent, gravityStrength, hotspotsForNode, type HotspotCatalog, type HotspotGroup } from './hotspot-map';
 import { labelEdges, labelInset, placeSceneLabels, type LabelBox, type SceneChip, type SecondaryLabel } from './label-space';
 import { edgeColor, isDirectedEdge } from '../graph/edge-style';
@@ -26,13 +27,20 @@ export interface ArchitectureSceneProps {
     resetKey?: number;
     catalog?: SourceCatalog;
     heightMetric?: 'lines' | 'uniform';
-    colorMetric?: 'language' | 'kind';
+    colorMetric?: 'role' | 'language' | 'kind';
     hotspots?: HotspotCatalog;
     showHotspots?: boolean;
     adaptiveLabels?: boolean;
 }
 
-interface RenderNode extends SemanticNode { height?: number; tint?: string; measure?: SourceMeasure; hotspot?: HotspotGroup; gravity?: number; sizePercent?: number; gravityPercent?: number }
+interface RenderNode extends SemanticNode {
+    height?: number;
+    /** Size in countable floors (see FLOOR_STEPS); unset when the height is not drawn as floors. */
+    floors?: number;
+    /** What the part is for, when the map is coloured by role. */
+    role?: PartRole;
+    tint?: string; measure?: SourceMeasure; hotspot?: HotspotGroup; gravity?: number; sizePercent?: number; gravityPercent?: number;
+}
 type RenderGraph = Omit<SemanticGraph, 'nodes'> & { nodes: RenderNode[] };
 
 const PALETTE = { area: '#69e5bc', file: '#8ccff1', symbol: '#c2afff', route: '#ffc98b' } as const;
@@ -144,18 +152,27 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
     onOpen?: () => void;
 }) {
     const color = node.tint ?? PALETTE[node.kind];
-    const fill = useMemo(() => new Color(SCENE_PALETTE.body).lerp(new Color(color), selected ? 0.34 : highlighted ? 0.25 : 0.18), [color, selected, highlighted]);
+    const fill = useMemo(() => new Color(SCENE_PALETTE.body).lerp(new Color(color), selected ? 0.5 : highlighted ? 0.42 : 0.34), [color, selected, highlighted]);
     const size = dimensions(node);
     const labelY = size[1] + 7;
     const measure = node.measure;
     const lineText = measure?.lines === undefined ? 'Lines unavailable'
         : `${measure.measuredFiles < measure.files ? '≥ ' : ''}${measure.lines.toLocaleString()} indexed lines`;
     const mixed = Boolean(measure && measure.languages.length > 1);
-    const roofLanguages = node.tint && mixed ? measure!.languages.slice(0, 4) : [];
+    // Language stripes on the roof belong to the language colouring; a role colour already says what the part is.
+    const roofLanguages = node.tint && !node.role && mixed ? measure!.languages.slice(0, 4) : [];
     const roofTotal = measure?.lines || measure?.files || 1;
     let roofOffset = -size[0] / 2;
     // Labels name a part relative to the opened area; the tooltip keeps its full path.
     const path = node.kind === 'area' || node.kind === 'file' ? node.filePath ?? node.areaPath : undefined;
+    const floors = node.floors ?? 0;
+    // Body colour and outline, shared by a whole brick and by each of its floors.
+    const body = <>
+        <meshStandardMaterial color={fill} roughness={0.85} metalness={0.05}
+            emissive={color} emissiveIntensity={selected ? 0.08 : highlighted ? 0.035 : 0.008}
+            transparent opacity={dimmed ? 0.14 : selected ? 0.7 : highlighted ? 0.62 : 0.52} depthWrite={false} />
+        <Edges color={selected ? SCENE_PALETTE.selected : color} transparent opacity={dimmed ? 0.12 : selected ? 1 : highlighted ? 0.85 : 0.6} />
+    </>;
     return <group position={node.position}>
         <mesh position={[0, size[1] / 2, 0]}
             onClick={event => { event.stopPropagation(); onSelect(); }}
@@ -165,11 +182,14 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             {node.kind === 'symbol' ? <icosahedronGeometry args={[1.6, 1]} />
                 : node.kind === 'route' ? <cylinderGeometry args={[2.2, 2.2, size[1], 6]} />
                     : <boxGeometry args={size} />}
-            <meshStandardMaterial color={fill} roughness={0.85} metalness={0.05}
-                emissive={color} emissiveIntensity={selected ? 0.08 : highlighted ? 0.035 : 0.008}
-                transparent opacity={dimmed ? 0.14 : selected ? 0.65 : highlighted ? 0.55 : 0.42} depthWrite={false} />
-            <Edges color={selected ? SCENE_PALETTE.selected : color} transparent opacity={dimmed ? 0.12 : selected ? 1 : highlighted ? 0.85 : 0.48} />
+            {/* With floors this box only catches the pointer; the floors below draw the brick. */}
+            {floors ? <meshBasicMaterial transparent opacity={0} depthWrite={false} /> : body}
         </mesh>
+        {/* One slab per floor with a small gap between them, so the floors can be counted. */}
+        {Array.from({ length: floors }, (_, floor) => <mesh key={floor} position={[0, (floor + 0.5) * FLOOR_HEIGHT, 0]} raycast={() => null}>
+            <boxGeometry args={[size[0], FLOOR_HEIGHT - 0.22, size[2]]} />
+            {body}
+        </mesh>)}
         {roofLanguages.map(language => {
             const width = size[0] * (measure?.lines ? language.lines : language.files) / roofTotal;
             const x = roofOffset + width / 2; roofOffset += width;
@@ -185,15 +205,15 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             <button type="button" className={`architecture-node-label${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${labelVisible ? '' : ' is-hidden'}${node.notLoaded ? ' is-not-loaded' : ''}`}
                 data-kind={node.kind} aria-pressed={selected} onClick={onSelect} onDoubleClick={onOpen}
                 data-node-id={node.id} data-position={node.position.join(',')} data-label-visible={labelVisible}
-                data-lines={measure?.lines} data-height={size[1]} data-language={measure?.languages[0]?.name} data-gravity={node.gravity ?? 0} data-size-percent={node.sizePercent} data-gravity-percent={node.gravityPercent}
+                data-lines={measure?.lines} data-height={size[1]} data-floors={node.floors} data-role={node.role} data-language={measure?.languages[0]?.name} data-gravity={node.gravity ?? 0} data-size-percent={node.sizePercent} data-gravity-percent={node.gravityPercent}
                 onPointerEnter={() => onHover(node.id)} onPointerLeave={() => onHover()}
-                title={`${node.label}${path && path !== node.label ? `\n${path}` : ''}\n${node.detail}${measure ? `\n${lineText}\n${measure.languages.map(language => language.name).join(', ')} (from file types)` : ''}`}>
-                {selected && <span className="architecture-node-kind"><i style={{ background: color }} />{node.kindLabel ?? (node.kind === 'area' ? 'Source area' : node.kind)}</span>}
+                title={`${node.label}${path && path !== node.label ? `\n${path}` : ''}\n${node.detail}${node.role ? `\n${PART_ROLES[node.role].label}` : ''}${floors ? `\n${floors} ${floors === 1 ? 'floor' : 'floors'}: ${floorRange(floors)}` : ''}${measure ? `\n${lineText}\n${measure.languages.map(language => language.name).join(', ')} (from file types)` : ''}`}>
+                {selected && <span className="architecture-node-kind"><i style={{ background: color }} />{node.kindLabel ?? (node.kind === 'area' ? 'Source area' : node.kind)}{node.role ? ` · ${PART_ROLES[node.role].label}` : ''}</span>}
                 <span className="architecture-node-title"><strong>{node.hotspot && <span className="architecture-hotspot-mark" title={`${node.hotspot.findings.length} ranked hotspots; strongest measured fan-in ${node.hotspot.maxFanIn ?? 'unavailable'}${node.gravityPercent === undefined ? '' : `; gravity ${Number(node.gravityPercent.toFixed(1))}%`}`}>◉ </span>}{node.shortLabel ?? node.label}</strong>{linkCount !== undefined && <small className="architecture-node-links" title={`${linkCount.toLocaleString()} indexed relationships with the selected part (both directions)`}>×{linkCount.toLocaleString()}</small>}{!measure && node.gravityPercent !== undefined && <small className="architecture-node-size" title="Gravity relative to strongest hotspot">{node.gravityPercent > 0 && node.gravityPercent < 0.1 ? '<0.1' : Number(node.gravityPercent.toFixed(1))}%</small>}</span>
                 {selected && measure && <span className="architecture-node-metric"><i style={{ background: color }} />{measure.lines === undefined
                     // No line count: say why in words instead of showing "? lines".
                     ? node.notLoaded ? 'lines not loaded' : 'lines unknown'
-                    : `${measure.measuredFiles < measure.files ? '≥' : ''}${Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(measure.lines)} lines`}{mixed ? ' · mixed' : ''}</span>}
+                    : `${measure.measuredFiles < measure.files ? '≥' : ''}${Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(measure.lines)} lines`}{floors ? ` · ${floors} ${floors === 1 ? 'floor' : 'floors'}` : ''}{mixed ? ' · mixed' : ''}</span>}
                 {selected && <span className="architecture-node-detail">{node.detail}</span>}
             </button>
         </Html>
@@ -332,16 +352,18 @@ function FitArchitecture({ model, planar, resetKey, controls, active }: {
 export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeId, onSelect, onSelectEdge, onOpen, onClearSelection, active = true, planar = false, resetKey = 0, catalog, heightMetric = 'uniform', colorMetric = 'kind', hotspots, showHotspots = true, adaptiveLabels = false }: ArchitectureSceneProps) {
     const model: RenderGraph = useMemo(() => {
         const measures = new Map(graphModel.nodes.map(node => [node.id, catalog ? measureSourceNode(node, catalog) : undefined]));
-        const heights = catalog && heightMetric === 'lines' ? scopeBrickHeights(graphModel.nodes, node => measures.get(node.id)?.lines) : undefined;
+        const bricks = catalog && heightMetric === 'lines' ? scopeBricks(graphModel.nodes, node => measures.get(node.id)?.lines) : undefined;
         return { ...graphModel, nodes: graphModel.nodes.map(node => {
             const measure = measures.get(node.id);
             const sizePercent = catalog ? sourceNodeSizePercent(node, catalog) : undefined;
             const language = measure?.languages[0]?.name ?? (node.filePath ? sourceLanguage(node.filePath) : undefined);
             const hotspot = showHotspots && hotspots ? hotspotsForNode(node, hotspots) : undefined;
+            const role = colorMetric === 'role' ? nodeRole(node, catalog) : undefined;
+            const brick = bricks?.get(node.id);
             return { ...node, measure, sizePercent, hotspot, gravity: hotspot && hotspots ? gravityStrength(hotspot.maxFanIn, hotspots.maxFanIn) : 0,
                 gravityPercent: hotspot && hotspots ? gravityPercent(hotspot.maxFanIn, hotspots.maxFanIn) : undefined,
-                height: heights?.get(node.id),
-                tint: node.tint ?? (colorMetric === 'language' && node.kind !== 'route' ? languageColor(language ?? 'Unknown') : undefined) };
+                height: brick?.height, floors: brick?.floors, role,
+                tint: node.tint ?? (role ? PART_ROLES[role].color : colorMetric === 'language' && node.kind !== 'route' ? languageColor(language ?? 'Unknown') : undefined) };
         }) };
     }, [graphModel, catalog, heightMetric, colorMetric, hotspots, showHotspots]);
     const [hoveredId, setHoveredId] = useState<string>();

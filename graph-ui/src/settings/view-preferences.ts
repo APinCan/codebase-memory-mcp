@@ -8,14 +8,15 @@ export interface ViewPreferences {
     galaxyEdges: number;
     coverageShadow: boolean;
     brickHeight: 'lines' | 'uniform';
-    brickColor: 'language' | 'kind';
+    /** role: similar parts share a colour (product code, tests, build & tooling, docs & other). */
+    brickColor: 'role' | 'language' | 'kind';
     hotspotGravity: boolean;
     fileVisibility: 'all' | 'connected' | 'unconnected';
 }
 
 export const DEFAULT_VIEW_PREFERENCES: Readonly<ViewPreferences> = Object.freeze({
     galaxyNodes: 5000, galaxyEdges: 20000, coverageShadow: true,
-    brickHeight: 'lines', brickColor: 'language', hotspotGravity: true, fileVisibility: 'all',
+    brickHeight: 'lines', brickColor: 'role', hotspotGravity: true, fileVisibility: 'all',
 });
 
 type Update = Partial<ViewPreferences> | ((current: Readonly<ViewPreferences>) => Partial<ViewPreferences>);
@@ -33,7 +34,7 @@ function validated(value: unknown): Readonly<ViewPreferences> {
         galaxyEdges: oneOf(row.galaxyEdges, GALAXY_EDGE_LIMITS, DEFAULT_VIEW_PREFERENCES.galaxyEdges),
         coverageShadow: typeof row.coverageShadow === 'boolean' ? row.coverageShadow : DEFAULT_VIEW_PREFERENCES.coverageShadow,
         brickHeight: oneOf(row.brickHeight, ['lines', 'uniform'] as const, DEFAULT_VIEW_PREFERENCES.brickHeight),
-        brickColor: oneOf(row.brickColor, ['language', 'kind'] as const, DEFAULT_VIEW_PREFERENCES.brickColor),
+        brickColor: oneOf(row.brickColor, ['role', 'language', 'kind'] as const, DEFAULT_VIEW_PREFERENCES.brickColor),
         hotspotGravity: typeof row.hotspotGravity === 'boolean' ? row.hotspotGravity : DEFAULT_VIEW_PREFERENCES.hotspotGravity,
         fileVisibility: oneOf(row.fileVisibility, ['all', 'connected', 'unconnected'] as const, DEFAULT_VIEW_PREFERENCES.fileVisibility),
     });

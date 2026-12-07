@@ -2209,6 +2209,68 @@ TEST(atlas_repository_map_snapshot_evidence) {
     PASS();
 }
 
+/* A sample smaller than the project must not go to the alphabetically first
+ * folder only: "a/" has six files, "z/" one file with a Module and a Function.
+ * With room for four nodes, both folders take two turns each, the two "a/"
+ * nodes come from two different files, and z's Module (its line measure)
+ * comes before its Function. */
+TEST(atlas_repository_map_samples_every_folder) {
+    cbm_store_t *store = cbm_store_open_memory();
+    ASSERT_NOT_NULL(store);
+    cbm_store_upsert_project(store, "sample-test", "/tmp/sample-test");
+    static const struct {
+        const char *label, *name, *file;
+    } defs[] = {
+        {"Function", "a_one", "a/f1.c"},   {"Function", "a_two", "a/f2.c"},
+        {"Function", "a_three", "a/f3.c"}, {"Function", "a_four", "a/f4.c"},
+        {"Function", "a_five", "a/f5.c"},  {"Function", "a_six", "a/f6.c"},
+        {"Function", "z_work", "z/z.c"},   {"Module", "z", "z/z.c"},
+    };
+    for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
+        cbm_node_t node;
+        memset(&node, 0, sizeof(node));
+        node.project = "sample-test";
+        node.label = defs[i].label;
+        node.name = defs[i].name;
+        char qn[128];
+        snprintf(qn, sizeof(qn), "sample-test::%s", defs[i].name);
+        node.qualified_name = qn;
+        node.file_path = defs[i].file;
+        node.start_line = 1;
+        node.end_line = 40;
+        ASSERT_GT(cbm_store_upsert_node(store, &node), 0);
+    }
+    char *json = cbm_atlas_repository_json_limited(store, "sample-test", 4);
+    ASSERT_NOT_NULL(json);
+    yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
+    ASSERT_NOT_NULL(doc);
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    ASSERT_EQ(yyjson_get_int(yyjson_obj_get(root, "total_nodes")), 8);
+    ASSERT_TRUE(yyjson_get_bool(yyjson_obj_get(root, "nodes_truncated")));
+    yyjson_val *nodes = yyjson_obj_get(root, "nodes");
+    ASSERT_EQ((int)yyjson_arr_size(nodes), 4);
+    /* Nodes come back sorted by path: two "a/" files, then z's two nodes. */
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(nodes, 0), "file_path")), "a/f1.c");
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(nodes, 1), "file_path")), "a/f2.c");
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(nodes, 2), "file_path")), "z/z.c");
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(nodes, 3), "file_path")), "z/z.c");
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+
+    /* With room for three, z's single turn goes to the Module, not the Function. */
+    json = cbm_atlas_repository_json_limited(store, "sample-test", 3);
+    ASSERT_NOT_NULL(json);
+    doc = yyjson_read(json, strlen(json), 0);
+    ASSERT_NOT_NULL(doc);
+    nodes = yyjson_obj_get(yyjson_doc_get_root(doc), "nodes");
+    ASSERT_EQ((int)yyjson_arr_size(nodes), 3);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(yyjson_arr_get(nodes, 2), "label")), "Module");
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+    cbm_store_close(store);
+    PASS();
+}
+
 TEST(atlas_selection_impact_evidence_and_missing_history) {
     cbm_store_t *store = regions_fixture();
     ASSERT_NOT_NULL(store);
@@ -2730,4 +2792,5 @@ SUITE(ui) {
     RUN_TEST(atlas_impact_completed_worker_memory_returns_to_caller_baseline);
     RUN_TEST(atlas_selection_impact_git_filters_and_worktree);
     RUN_TEST(atlas_repository_map_snapshot_evidence);
+    RUN_TEST(atlas_repository_map_samples_every_folder);
 }

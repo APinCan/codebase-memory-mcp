@@ -36,7 +36,7 @@ export default function BrowserConfig({ project, display, onDisplay, onOpenBrows
         </section>
         <section><h3>Architecture</h3><div className="cbm-config-control-grid">
             <label>Brick height<select value={preferences.brickHeight} onChange={event => setPreferences({ brickHeight: event.target.value as typeof preferences.brickHeight })}><option value="lines">Source size</option><option value="uniform">Uniform</option></select></label>
-            <label>Brick color<select value={preferences.brickColor} onChange={event => setPreferences({ brickColor: event.target.value as typeof preferences.brickColor })}><option value="language">Language</option><option value="kind">Node kind</option></select></label>
+            <label>Brick color<select value={preferences.brickColor} onChange={event => setPreferences({ brickColor: event.target.value as typeof preferences.brickColor })}><option value="role">Role (code, tests, tooling)</option><option value="language">Language</option><option value="kind">Node kind</option></select></label>
             <label>Files<select value={preferences.fileVisibility} onChange={event => setPreferences({ fileVisibility: event.target.value as typeof preferences.fileVisibility })}><option value="all">All known files</option><option value="connected">With connections</option><option value="unconnected">Without known connections</option></select></label>
             <label><input type="checkbox" checked={preferences.hotspotGravity} onChange={event => setPreferences({ hotspotGravity: event.target.checked })} /> Hotspot gravity</label>
         </div><button type="button" onClick={resetPreferences}>Reset galaxy & architecture</button></section>

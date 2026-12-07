@@ -29,6 +29,10 @@ static inline void *cbm_atlas_calloc_array(size_t count, size_t element_size) {
  * files directly inside it, per-child dominant region and missed-coverage
  * counts. `path` is a repo-relative folder ("" or "." = root). */
 char *cbm_atlas_repository_json(cbm_store_t *store, const char *project);
+/* The same map with a chosen node limit (the endpoint uses 20000). When the
+ * project has more nodes, every top-level folder and every file still gets a
+ * share of the sample instead of the alphabetically first ones taking it all. */
+char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project, int max_nodes);
 
 char *cbm_atlas_tree_json(cbm_store_t *store, const char *project, const char *path);
 
