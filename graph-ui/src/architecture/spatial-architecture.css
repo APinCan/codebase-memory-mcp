@@ -18,6 +18,11 @@
 .spatial-controls select { max-width:min(48vw,500px); }
 .spatial-relations { flex-wrap:wrap; }
 .spatial-relations button { font-size:10px; padding:5px 7px; }
+/* The relationship buttons are also the key to the lines: a dot in the kind's hue, then its count. */
+.spatial-relations button { display:inline-flex; align-items:center; gap:5px; }
+.spatial-relations button i { width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+.spatial-relations button small { color:var(--spatial-muted); font-variant-numeric:tabular-nums; }
+.spatial-relations button:disabled { opacity:.45; }
 .spatial-map-layout { display:grid; grid-template-columns:minmax(0, 1fr) 300px; }
 .spatial-map { position:relative; height:var(--spatial-map-height); min-width:0; background:var(--arch-background); overflow:hidden; }
 .spatial-map-caption { position:absolute; pointer-events:none; bottom:0; left:0; right:0; display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; background:linear-gradient(transparent,var(--arch-background)); color:var(--arch-muted); padding:30px 18px 14px; font-size:10px; }
@@ -115,6 +120,14 @@
 .spatial-legend-floors { display:flex; align-items:center; gap:6px; }
 .spatial-legend-floors i { width:10px; height:11px; background:repeating-linear-gradient(to top, var(--spatial-muted) 0 3px, transparent 3px 4px); opacity:.8; }
 .spatial-legend-not-loaded i { width:14px; height:9px; border:1px dashed var(--spatial-muted); border-radius:2px; }
+/* The three line thicknesses, thin to thick, in the colour of the lines on the map. */
+.spatial-legend-lines { display:flex; align-items:center; gap:3px; }
+.spatial-legend-lines i { width:10px; border-radius:2px; background:var(--arch-bundle); }
+.spatial-legend-lines i:nth-of-type(1) { height:1px; }
+.spatial-legend-lines i:nth-of-type(2) { height:2px; }
+.spatial-legend-lines i:nth-of-type(3) { height:4px; margin-right:3px; }
+.spatial-legend-hotspots { display:flex; align-items:center; gap:6px; }
+.spatial-legend-hotspots b { color:#edb780; font-weight:normal; }
 
 /* Inspector: "Depends on" / "Used by" lists. Each row has a thin bar whose length shows how busy the connection is. */
 .spatial-links { margin:14px 0 6px; }
@@ -124,6 +137,11 @@
 /* Several relationship kinds may share a row; they wrap under the name when the panel is narrow. */
 .spatial-link-count { flex-shrink:0; margin-left:auto; text-align:right; color:var(--spatial-muted); font-size:10px; font-variant-numeric:tabular-nums; }
 .spatial-links button i { position:absolute; left:0; bottom:0; height:2px; background:#449e7b; }
+/* Busiest connections: the kinds of a pair go on their own line under its two names. */
+.spatial-link-kinds { flex-basis:100%; color:var(--spatial-muted); font-size:10px; }
+/* The kinds of the selected line's pair, one button each. */
+.spatial-pair-kinds { display:flex; flex-direction:column; gap:4px; margin:8px 0 10px; }
+.spatial-pair-kinds button { text-align:left; font-size:11px; overflow-wrap:anywhere; }
 
 /* Shown instead of zeros when the selected part's symbols were not loaded. */
 .spatial-inspector .spatial-not-loaded { margin:12px 0; padding:10px 12px; border:1px dashed #6d6a52; border-radius:6px; color:#d7be8b; background:#2a261c55; }

@@ -5,7 +5,9 @@ import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import { graphNodeEvidence, useSelectionEvidence, type SelectionEvidenceListener } from '../galaxy/selection-evidence';
 import { ArchitectureScene } from './ArchitectureScene';
-import { buildSemanticGraph, semanticEntryPoints, type SemanticEdge, type SemanticNode, type SemanticView } from './semantic-graph';
+import { buildSemanticGraph, semanticEntryPoints, type SemanticEdge, type SemanticGraphOptions, type SemanticNode, type SemanticView } from './semantic-graph';
+import { bundleEdges, bundleEnds, BUNDLE_STEPS, kindsText, relationName, type EdgeBundle } from './edge-bundles';
+import { edgeColor } from '../graph/edge-style';
 import { loadRouteGraph, type RouteGraphSnapshot } from './route-graph-source';
 import { areaLevels } from './repository-map';
 import { architectureText as text } from './strings';
@@ -84,7 +86,7 @@ function SelectedConnections({ nodeId, edges, labelOf, onPick }: {
     if (!outgoing.length && !incoming.length) return <p className="spatial-muted">No indexed connections to other parts in this view.</p>;
     // Bars share one scale (the busiest part in either list), so their lengths compare across both lists.
     const busiest = Math.max(...[...outgoing, ...incoming].map(part => part.total));
-    const kinds = (part: PartLinks) => part.edges.map(edge => `${edge.type.replaceAll('_', ' ').toLowerCase()} ${edge.count.toLocaleString()}`).join(' · ');
+    const kinds = (part: PartLinks) => part.edges.map(edge => `${relationName(edge.type)} ${edge.count.toLocaleString()}`).join(' · ');
     const list = (title: string, parts: PartLinks[]) => parts.length > 0 && <div className="spatial-links">
         <h4>{title} · {parts.length} {parts.length === 1 ? 'part' : 'parts'}</h4>
         {parts.slice(0, 5).map(part => <button key={part.id} onClick={() => onPick(part.edges[0]!.id)} title="Show the source evidence for the busiest of these relationships">
@@ -99,6 +101,31 @@ function SelectedConnections({ nodeId, edges, labelOf, onPick }: {
         {list('Used by', incoming)}
         {inside > 0 && <small>{inside.toLocaleString()} relationships inside this part</small>}
     </>;
+}
+
+/**
+ * The busiest pairs of parts on the map, the list beside the thickest lines. Shown while
+ * nothing is selected; a row selects the busiest relationship of its pair.
+ */
+function BusiestConnections({ bundles, labelOf, onPick }: {
+    bundles: EdgeBundle[]; labelOf: (id: string) => string; onPick: (edgeId: string) => void;
+}) {
+    if (!bundles.length) return null;
+    // Bars share the scale of the busiest pair, as in the lists of a selected part.
+    const busiest = bundles[0]!.count;
+    return <div className="spatial-links" aria-label="Busiest connections">
+        <h4>Busiest connections · {bundles.length} {bundles.length === 1 ? 'pair' : 'pairs'}</h4>
+        {bundles.slice(0, 5).map(bundle => {
+            const ends = bundleEnds(bundle);
+            return <button key={bundle.id} onClick={() => onPick(bundle.edges[0]!.id)} title="Show the source evidence for the busiest of these relationships">
+                <span className="spatial-link-name">{labelOf(ends.from)} {ends.arrow} {labelOf(ends.to)}</span>
+                <span className="spatial-link-count">{bundle.count.toLocaleString()}</span>
+                <small className="spatial-link-kinds">{kindsText(bundle)}</small>
+                <i style={{ width: `${Math.max(4, bundle.count / busiest * 100)}%` }} />
+            </button>;
+        })}
+        {bundles.length > 5 && <small>{bundles.length - 5} more in the connections list below the map</small>}
+    </div>;
 }
 
 export default function SpatialArchitecture({ project, generation, graph, overview, view, filter, active, graphNote, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, onView, onFilter, coverage, place: liftedPlace, onPlace, navigation }: Props) {
@@ -160,10 +187,23 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
         .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), [catalog, visibleFiles]);
     const areas = useMemo(() => hotspotAreas(hotspotCatalog, graph), [hotspotCatalog, graph]);
     const focusedHotspots = useMemo(() => hotspotArea ? collectHotspots(hotspotCatalog.byArea.get(hotspotArea)?.findings ?? [], graph) : hotspotCatalog, [hotspotArea, hotspotCatalog, graph]);
-    const model = useMemo(() => view === 'hotspots' ? buildHotspotGraph(graph, focusedHotspots, filter) : buildSemanticGraph(graph, {
-        view, areaPath, filePath, entryId: currentEntry?.id, entryQualifiedNames: overview.entryPoints.flatMap(entry => entry.qualifiedName ? [entry.qualifiedName] : []), depth, filter, relations,
+    // Everything that shapes the source map except the relationship buttons.
+    const sourceOptions = useMemo((): SemanticGraphOptions => ({
+        view, areaPath, filePath, entryId: currentEntry?.id, entryQualifiedNames: overview.entryPoints.flatMap(entry => entry.qualifiedName ? [entry.qualifiedName] : []), depth, filter,
         routes: overview.routes, routeSnapshot, knownFiles: [...catalog.files.keys()], visibleFiles, groupRoutes: true, hideTestRoutes: !includeTestRoutes,
-    }), [graph, view, areaPath, filePath, currentEntry?.id, depth, filter, relations, overview.routes, overview.entryPoints, routeSnapshot, catalog, visibleFiles, focusedHotspots, includeTestRoutes]);
+    }), [view, areaPath, filePath, currentEntry?.id, depth, filter, overview.routes, overview.entryPoints, routeSnapshot, catalog, visibleFiles, includeTestRoutes]);
+    const model = useMemo(() => view === 'hotspots' ? buildHotspotGraph(graph, focusedHotspots, filter) : buildSemanticGraph(graph, { ...sourceOptions, relations }),
+        [graph, view, focusedHotspots, filter, sourceOptions, relations]);
+    // The buttons count every kind, also the ones a pressed button hides, so with a filter
+    // on they read the counts from the same map built with all kinds.
+    const relationCounts = useMemo(() => (relations.length && view !== 'hotspots' ? buildSemanticGraph(graph, sourceOptions) : model).relationCounts ?? {},
+        [relations.length, view, graph, sourceOptions, model]);
+    // ◉ marks parts holding ranked hotspots; a part without a size shows a % beside its name instead (ArchitectureScene).
+    const hotspotMarks = showHotspots && model.nodes.some(node => hotspotsForNode(node, hotspotCatalog));
+    const hotspotPercents = hotspotMarks && model.nodes.some(node => node.kind !== 'area' && node.kind !== 'file' && hotspotsForNode(node, hotspotCatalog));
+    // The map draws one line per pair of parts on Structure; the lists below follow the same pairs.
+    const bundled = view === 'overview' || view === 'dependencies';
+    const pairs = useMemo(() => bundleEdges(model.edges), [model.edges]);
     const hasSourceBricks = model.nodes.some(node => node.kind === 'area' || node.kind === 'file');
     // The role groups present on this map, for the legend (same rule the scene colours by).
     const shownRoles = useMemo(() => colorMetric !== 'role' ? [] : ROLE_ORDER.filter(role => model.nodes.some(node => nodeRole(node, catalog) === role)), [colorMetric, model.nodes, catalog]);
@@ -178,6 +218,10 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
     const selectedHotspots = selectedNode ? hotspotsForNode(selectedNode, hotspotCatalog) : undefined;
     const nodesById = useMemo(() => new Map(model.nodes.map(node => [node.id, node])), [model.nodes]);
     const edges = selectedNode ? model.edges.filter(edge => edge.source === selectedNode.id || edge.target === selectedNode.id) : model.edges;
+    // Pairs of parts: those of the selected part in the list below the map, and the one of the selected line.
+    const listedPairs = selectedNode ? pairs.filter(bundle => bundle.a === selectedNode.id || bundle.b === selectedNode.id) : pairs;
+    const selectedPair = selectedEdge ? pairs.find(bundle => bundle.edges.includes(selectedEdge)) : undefined;
+    const pickEdge = (id: string) => { setSelection({ scope, edge: id }); setMemberLimit(5); };
     // The server may send only part of the graph; this says how much, wherever the map relies on it.
     const sampled = graph.total_nodes > graph.nodes.length;
     const sampleText = `${graph.nodes.length.toLocaleString()} of ${graph.total_nodes.toLocaleString()} indexed symbols`;
@@ -261,7 +305,15 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
             {view === 'routes' && <label className="spatial-gravity-toggle"><input type="checkbox" checked={includeTestRoutes} onChange={event => { setIncludeTestRoutes(event.target.checked); setSelection(undefined); }} />{routesChecking ? text.includeTestRoutesChecking : text.includeTestRoutes(model.hiddenRoutes ?? 0)}</label>}
             {filePath && (view === 'overview' || view === 'dependencies') && <button onClick={() => onNavigate(filePath, 1)}>Read this file</button>}
             {(view === 'overview' || view === 'dependencies') && <div className="spatial-relations" role="group" aria-label="Relationship types">
-                <button aria-pressed={!relations.length} onClick={() => setRelations([])}>All</button>{relationKinds.map(type => <button key={type} aria-pressed={relations.includes(type)} onClick={() => setRelations(current => current.includes(type) ? current.filter(item => item !== type) : [...current, type])}>{type.replaceAll('_', ' ').toLowerCase()}</button>)}
+                <button aria-pressed={!relations.length} onClick={() => setRelations([])}>All</button>
+                {/* Each button is also the key to the lines: its dot is the hue the lines take when it is the only kind shown. */}
+                {relationKinds.map(type => {
+                    const count = relationCounts[type] ?? 0, pressed = relations.includes(type);
+                    return <button key={type} aria-pressed={pressed} disabled={!count && !pressed} title={`${count.toLocaleString()} ${relationName(type)} relationships in this view`}
+                        onClick={() => setRelations(current => current.includes(type) ? current.filter(item => item !== type) : [...current, type])}>
+                        <i style={{ background: edgeColor(type) }} />{relationName(type)}<small>{compact(count)}</small>
+                    </button>;
+                })}
             </div>}
             {/* Appearance settings are used rarely, so they sit in a drop-down instead of a second toolbar row. */}
             <details className="spatial-view-options"><summary>View options</summary>
@@ -281,16 +333,24 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                     {/* Floors count size in steps of about three times; the selected label and the tooltip give each brick's range. */}
                     {hasSourceBricks && heightMetric === 'lines' && <span className="spatial-legend-floors"><i />Floors: {floorStepsText}</span>}
                     {model.nodes.some(node => node.notLoaded) && <span className="spatial-legend-not-loaded"><i />Dashed: symbols not in the loaded sample</span>}
+                    {/* One line per pair of parts; the three bars are the three thicknesses. */}
+                    {bundled && pairs.length > 0 && <span className="spatial-legend-lines"><i /><i /><i />Lines: one per pair of parts, thicker from {BUNDLE_STEPS.map(compact).join(' and ')} relationships</span>}
+                    {hotspotMarks && <span className="spatial-legend-hotspots"><b>◉</b>Hotspot: holds some of the most referenced code{hotspotPercents ? ' · % = its references against the top hotspot' : ''}</span>}
                 </div>
                 <SceneBoundary key={project}>
                 {model.nodes.length ? <ArchitectureScene model={model} selectedId={selectedNode?.id} selectedEdgeId={selectedEdge?.id} onSelect={selectNode}
-                    onSelectEdge={id => { setSelection({ scope, edge: id }); setMemberLimit(5); }} onOpen={id => { const node = nodesById.get(id); if (node?.routePrefix) onFilter?.(node.routePrefix); else if (node && (node.kind === 'area' || node.kind === 'file')) openGroup(node); }} onClearSelection={clearScope} active={active} planar={planar} resetKey={resetKey} catalog={catalog} heightMetric={heightMetric} colorMetric={colorMetric} hotspots={hotspotCatalog} showHotspots={showHotspots}
-                    adaptiveLabels={view === 'overview' || view === 'dependencies' || view === 'routes'} />
+                    onSelectEdge={pickEdge} onOpen={id => { const node = nodesById.get(id); if (node?.routePrefix) onFilter?.(node.routePrefix); else if (node && (node.kind === 'area' || node.kind === 'file')) openGroup(node); }} onClearSelection={clearScope} active={active} planar={planar} resetKey={resetKey} catalog={catalog} heightMetric={heightMetric} colorMetric={colorMetric} hotspots={hotspotCatalog} showHotspots={showHotspots}
+                    adaptiveLabels={view === 'overview' || view === 'dependencies' || view === 'routes'} bundled={bundled} />
                     : <div className="spatial-unavailable">{filter ? 'No matching graph evidence. Try a broader filter.' : view === 'hotspots' ? 'No ranked hotspot measurements are available in this snapshot.' : view === 'entryPoints' ? 'No indexed entry points in this snapshot.' : view === 'routes' ? 'No endpoint evidence is available in this snapshot.' : filePath ? 'No indexed symbols in this file. Use “Read this file” to inspect its source.' : 'No source nodes are available in this repository snapshot.'}</div>}
             </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span><span>Drag to orbit · scroll to zoom · select to inspect</span></div></div>
             <aside className="spatial-inspector" aria-label="Architecture inspector">
                 {selectedEdge ? <><span className="spatial-eyebrow">Indexed connection</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
                     <p>{selectedEdge.type} · {selectedEdge.count} retained relationships</p>
+                    {/* A line on the map stands for every kind between the two parts; these switch between them. */}
+                    {selectedPair && selectedPair.edges.length > 1 && <div className="spatial-pair-kinds" role="group" aria-label="Relationship kinds between these parts">
+                        {selectedPair.edges.map(edge => <button key={edge.id} aria-pressed={edge.id === selectedEdge.id} onClick={() => pickEdge(edge.id)}>
+                            {nodesById.get(edge.source)?.label} → {nodesById.get(edge.target)?.label} · {relationName(edge.type)} {edge.count.toLocaleString()}</button>)}
+                    </div>}
                     <div className="spatial-evidence">{selectedEdge.evidence.slice(0, memberLimit).map((evidence, index) => <article key={`${evidence.id}:${index}`}>
                         <button disabled={!evidence.source.file_path} onClick={() => openSource(evidence.source)}>{evidence.source.name}</button><span>→ {evidence.type}</span>
                         <button disabled={!evidence.target.file_path} onClick={() => openSource(evidence.target)}>{evidence.target.name}</button>
@@ -301,7 +361,7 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                     {/* Say plainly why there are no numbers, instead of showing zeros. */}
                     {selectedNode.notLoaded ? <p className="spatial-not-loaded" role="note">The index lists files here, but none of their symbols are in the loaded sample ({sampleText}). Its connections and size cannot be drawn: the counts are missing, not zero.</p>
                         : <SelectedConnections nodeId={selectedNode.id} edges={edges} labelOf={id => nodesById.get(id)?.label ?? id}
-                            onPick={id => { setSelection({ scope, edge: id }); setMemberLimit(5); }} />}
+                            onPick={pickEdge} />}
                     {selectedMeasure && <details className="spatial-selection-details"><summary>{selectedMeasure.files.toLocaleString()} {selectedMeasure.files === 1 ? 'file' : 'files'} · {selectedMeasure.lines === undefined ? selectedNode.notLoaded ? 'line count not loaded' : 'line count unknown' : `${selectedMeasure.lines.toLocaleString()} indexed lines`}</summary><SourceMetricsDetails measure={selectedMeasure} catalog={catalog} /></details>}
                     {selectedHotspots && <details className="spatial-hotspot-details"><summary>{selectedHotspots.findings.length} hotspot findings · peak fan-in {selectedHotspots.maxFanIn ?? 'unknown'}</summary><p>Static incoming references, not runtime frequency.</p>{selectedHotspots.findings.slice(0, memberLimit).map(finding => <article key={hotspotIdentity(finding)}><button disabled={!finding.filePath} onClick={() => onNavigate(finding.filePath!, finding.line, finding.name)}>{finding.name}</button><div>{hotspotSignals(finding).map(signal => <span key={signal}>{signal}</span>)}</div></article>)}{selectedHotspots.findings.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More hotspot findings</button>}</details>}
                     {(selectedNode.kind === 'area' || selectedNode.kind === 'file') && <button className="spatial-primary" onClick={() => openGroup(selectedNode)}>Open {selectedNode.kind === 'area' ? 'area' : 'file symbols'} →</button>}
@@ -313,14 +373,16 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
                 </> : openedScope ? <><span className="spatial-eyebrow">{openedScope.eyebrow}</span><h3 title={openedScope.path}>{openedScope.title}</h3>
                     {openedScope.measure && <details className="spatial-selection-details"><summary>{text.scopeMeasure(openedScope.measure.files, openedScope.measure.lines)}</summary><SourceMetricsDetails measure={openedScope.measure} catalog={catalog} /></details>}
                     <p>{text.openedScopeHint}</p>
+                    {bundled && <BusiestConnections bundles={pairs} labelOf={id => nodesById.get(id)?.label ?? id} onPick={pickEdge} />}
                 </> : <><span className="spatial-eyebrow">{view === 'hotspots' ? 'Review areas' : 'Repository'}</span><h3>{view === 'hotspots' ? `${hotspotCatalog.findings.length} hotspot findings` : `${catalog.files.size.toLocaleString()} files`}</h3>
                     {view === 'hotspots' ? <><p>Grouped by source area. Outside dependents are distinct files with direct incoming relationships in the loaded graph.</p><div className="spatial-area-summary" aria-label="Hotspots by source area">{areas.slice(0, 5).map(area => <button key={area.path} aria-pressed={hotspotArea === area.path} onClick={() => { changePlace({ hotspotArea: area.path }); setSelection(undefined); setResetKey(value => value + 1); }}><strong>{area.path}</strong><small>{area.findings} findings · {area.files} files</small><small>{area.dependentFiles} outside dependent files</small></button>)}</div>{areas.length > 5 && <details className="spatial-selection-details"><summary>{areas.length - 5} more areas</summary><div className="spatial-area-summary">{areas.slice(5).map(area => <button key={area.path} onClick={() => { changePlace({ hotspotArea: area.path }); setSelection(undefined); setResetKey(value => value + 1); }}><strong>{area.path}</strong><small>{area.findings} findings · {area.dependentFiles} outside dependent files</small></button>)}</div></details>}</>
-                        : <p>Select a part or connection to inspect it. Open an area to explore its files.</p>}
+                        : <><p>Select a part or connection to inspect it. Open an area to explore its files.</p>
+                            {bundled && <BusiestConnections bundles={pairs} labelOf={id => nodesById.get(id)?.label ?? id} onPick={pickEdge} />}</>}
                 </>}
                 <details className="spatial-node-list"><summary>Browse map · {model.nodes.length} parts</summary>{model.nodes.map(node => <button key={node.id} aria-pressed={selectedNode?.id === node.id} onClick={() => selectNode(node.id)}><span>{node.label}</span><small>{node.kind} · {node.notLoaded ? 'not loaded' : node.count}</small></button>)}</details>
             </aside>
         </div>
-        <div className="spatial-bottom"><span>{model.nodes.length} parts · {model.edges.length} connections{sampled ? ` · built from a sample of ${sampleText}` : ''}</span><span>{model.omittedNodes || model.omittedEdges ? 'Partial map · open an area to see more' : 'Select to inspect · double-click to explore'}</span></div>
+        <div className="spatial-bottom"><span>{model.nodes.length} parts · {pairs.length} connections{sampled ? ` · built from a sample of ${sampleText}` : ''}</span><span>{model.omittedNodes || model.omittedEdges ? 'Partial map · open an area to see more' : 'Select to inspect · double-click to explore'}</span></div>
         {view === 'routes' && !routeSnapshot && <p role="status" className="spatial-notice">{routeReading?.key === routeKey && routeReading.error ? `Connections unavailable: ${routeReading.error}` : 'Reading indexed endpoint connections…'}</p>}
         <details className="spatial-map-details"><summary>Browse files, connections and map details</summary>
         <details className="spatial-file-inventory"><summary>File inventory · {catalog.files.size.toLocaleString()} known files</summary>
@@ -332,9 +394,13 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
         </details>
         {!!(model.omittedNodes || model.omittedEdges) && <p className="spatial-notice">The map is bounded for readability. {model.omittedNodes} nodes and {model.omittedEdges} connections are outside this view; open an area to inspect a smaller scope.</p>}
         {model.warnings.map(warning => <p className="spatial-notice" key={warning}>{warning}</p>)}
-        <details className="spatial-relationship-list"><summary>Connections{selectedNode ? ` for ${selectedNode.label}` : ''} · {edges.length}</summary><div aria-label="Architecture relationships">
-            {!edges.length && <p>No matching indexed connections in this view.</p>}{edges.map(edge => <button key={edge.id} aria-pressed={selectedEdge?.id === edge.id} onClick={() => { setSelection({ scope, edge: edge.id }); setMemberLimit(5); }}>
-                <span>{nodesById.get(edge.source)?.label} → {nodesById.get(edge.target)?.label}</span><small>{edge.type} · {edge.count}</small></button>)}
+        {/* One row per pair of parts, as on the map; a row selects the busiest relationship of its pair. */}
+        <details className="spatial-relationship-list"><summary>Connections{selectedNode ? ` for ${selectedNode.label}` : ''} · {listedPairs.length}</summary><div aria-label="Architecture relationships">
+            {!listedPairs.length && <p>No matching indexed connections in this view.</p>}{listedPairs.map(bundle => {
+                const ends = bundleEnds(bundle);
+                return <button key={bundle.id} aria-pressed={selectedPair?.id === bundle.id} onClick={() => pickEdge(bundle.edges[0]!.id)}>
+                    <span>{nodesById.get(ends.from)?.label} {ends.arrow} {nodesById.get(ends.to)?.label}</span><small>{bundle.count.toLocaleString()} · {kindsText(bundle)}</small></button>;
+            })}
         </div></details>
         <p className="spatial-measure-note">{heightMetric === 'lines' ? `Height counts source size in floors: ${floorStepsText}.` : 'Heights are uniform.'} {colorMetric === 'role' ? 'Color groups parts by role, from folder and file names, then the main file type.' : colorMetric === 'language' ? 'Color follows file type.' : 'Color follows node kind.'} Gravity represents static fan-in. {catalog.total.measuredFiles.toLocaleString()} / {catalog.total.files.toLocaleString()} files have line measurements{catalog.partial ? '; totals cover measured files only' : ''}.</p>
         {graphNote && <details className="spatial-coverage"><summary>Index coverage and limits</summary><p>{graphNote}</p></details>}

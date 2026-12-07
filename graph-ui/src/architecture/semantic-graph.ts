@@ -2,6 +2,7 @@ import type { RouteRef } from '../core/intelligence-provider';
 import type { GraphData, GraphEdge, GraphNode } from '../galaxy/types';
 import { areaLevels, areaOf, areaTrail, MAP_RELATIONS } from './repository-map';
 import type { RouteGraphSnapshot } from './route-graph-source';
+import { countKinds, pairId } from './edge-bundles';
 
 export type SemanticView = 'overview' | 'dependencies' | 'entryPoints' | 'routes' | 'hotspots';
 export interface SemanticNode {
@@ -75,6 +76,8 @@ export interface SemanticGraph {
     nodes: SemanticNode[];
     platforms?: SemanticPlatform[];
     edges: SemanticEdge[];
+    /** Relationships per kind among the parts shown, before the line cap: { CALLS: 4210, IMPORTS: 980 }. */
+    relationCounts?: Record<string, number>;
     totalNodes: number;
     totalEdges: number;
     omittedNodes: number;
@@ -95,6 +98,7 @@ export interface SemanticGraphOptions {
     routes?: RouteRef[];
     routeSnapshot?: RouteGraphSnapshot;
     maxNodes?: number;
+    /** Most pairs of parts with lines between them (one line per pair; every kind of a kept pair stays). */
     maxEdges?: number;
     /** File inventory is independent of the dependency graph and its row cap. */
     knownFiles?: string[];
@@ -626,7 +630,19 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
     const visibleIds = new Set(nodes.map(node => node.id));
     edges = edges.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target))
         .sort((a, b) => Number(matching.has(b.source) || matching.has(b.target)) - Number(matching.has(a.source) || matching.has(a.target))
-            || b.count - a.count || compare(a.id, b.id)).slice(0, bounded(options.maxEdges, 100, 200));
+            || b.count - a.count || compare(a.id, b.id));
+    // Counted before the cap below, so the relationship buttons give every kind in this view.
+    const relationCounts = Object.fromEntries(countKinds(edges));
+    // The map draws each pair of parts as one line, so the cap counts pairs and keeps every
+    // relationship of a kept pair: a line never shows only some of what links its two ends.
+    const pairLimit = bounded(options.maxEdges, 100, 200);
+    const keptPairs = new Set<string>();
+    edges = edges.filter(edge => {
+        const pair = pairId(edge.source, edge.target);
+        if (!keptPairs.has(pair) && keptPairs.size >= pairLimit) return false;
+        keptPairs.add(pair);
+        return true;
+    });
     const lanes = new Map<number, SemanticNode[]>();
     for (const node of nodes) {
         const lane = options.view === 'entryPoints' ? node.depth ?? 0
@@ -657,6 +673,6 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
     if (graph.total_nodes > graph.nodes.length) warnings.push('The loaded repository snapshot contains only part of the indexed graph.');
     return { view: options.view, scopeKey: `${options.view}:${options.areaPath ?? ''}:${options.filePath ?? ''}:${rootId ?? ''}:${filter ?? ''}`,
         title, positionMeaning, nodes, ...(platforms ? { platforms: pruneHierarchyPlatforms(platforms, nodes) } : {}),
-        edges, totalNodes, totalEdges, omittedNodes: totalNodes - nodes.length,
+        edges, relationCounts, totalNodes, totalEdges, omittedNodes: totalNodes - nodes.length,
         omittedEdges: totalEdges - edges.length, warnings: [...new Set(warnings)], ...(options.view === 'routes' ? { hiddenRoutes } : {}) };
 }

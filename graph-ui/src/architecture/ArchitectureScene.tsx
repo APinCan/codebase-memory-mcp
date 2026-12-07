@@ -9,6 +9,7 @@ import { nodeRole, PART_ROLES, type PartRole } from './part-roles';
 import { gravityPercent, gravityStrength, hotspotsForNode, type HotspotCatalog, type HotspotGroup } from './hotspot-map';
 import { labelEdges, labelInset, placeSceneLabels, type LabelBox, type SceneChip, type SecondaryLabel } from './label-space';
 import { edgeColor, isDirectedEdge } from '../graph/edge-style';
+import { bundleEdges, bundleWeight, CLEAR_BUNDLES, kindsText, type EdgeBundle } from './edge-bundles';
 import { EdgePulseLayer } from '../graph/EdgePulseLayer';
 import './architecture-scene.css';
 import { useGraphBackgroundReset } from '../graph/useGraphBackgroundReset';
@@ -28,6 +29,8 @@ export interface ArchitectureSceneProps {
     catalog?: SourceCatalog;
     heightMetric?: 'lines' | 'uniform';
     colorMetric?: 'role' | 'language' | 'kind';
+    /** Draw one line per pair of parts instead of one per relationship kind (edge-bundles.ts). */
+    bundled?: boolean;
     hotspots?: HotspotCatalog;
     showHotspots?: boolean;
     adaptiveLabels?: boolean;
@@ -147,6 +150,53 @@ function Relationship({ edge, geometry, selected, emphasized, dimmed, showLabel,
             <button type="button" className="architecture-edge-label" onClick={onSelect}
                 style={{ borderColor: color }} aria-label={`Inspect ${edge.type} relationship, ${edge.count} indexed edges`}>
                 {edge.type.replaceAll('_', ' ').toLowerCase()}{edge.count > 1 && <span> ×{edge.count}</span>}
+            </button>
+        </Html>}
+    </group>;
+}
+
+/**
+ * Tube radius per bundleWeight step: under 100, from 100 and from 1,000 relationships.
+ * An area brick is 12 units wide and about 36 pixels on the overview, so these come to
+ * roughly 1, 2.5 and 5 pixels there: three widths that tell apart at a glance.
+ */
+const BUNDLE_RADIUS = [0.15, 0.4, 0.85];
+
+/** A bundle is in focus when one of its ends is the selected or hovered part, or one of its relationships is. */
+const bundleInFocus = (bundle: EdgeBundle, focusId?: string, focusEdgeId?: string) =>
+    bundle.a === focusId || bundle.b === focusId || bundle.edges.some(edge => edge.id === focusEdgeId);
+
+/**
+ * All relationships between two parts as one line. It gets thicker in steps with the
+ * number of relationships; while in focus, its label names their kinds.
+ */
+function ConnectionBundle({ bundle, geometry, color, selected, emphasized, dimmed, faint, showLabel, labelOf, onSelect, onHover }: {
+    bundle: EdgeBundle; geometry: ReturnType<typeof relationshipGeometry>; color: string;
+    selected: boolean; emphasized: boolean; dimmed: boolean;
+    /** Not among the busiest few while nothing is in focus: drawn faintly, so the strong links stand out. */
+    faint: boolean;
+    showLabel: boolean; labelOf: (id: string) => string;
+    onSelect: () => void; onHover: (edgeId?: string) => void;
+}) {
+    const { curve, labelPosition } = geometry;
+    const radius = BUNDLE_RADIUS[bundleWeight(bundle.count)]! * (selected ? 1.4 : emphasized ? 1.2 : 1);
+    const opacity = dimmed ? 0.05 : selected ? 1 : emphasized ? 0.9 : faint ? 0.1 : 0.6;
+    return <group>
+        {/* A wider invisible tube makes even the thinnest line easy to hover and click. */}
+        <mesh onClick={event => { event.stopPropagation(); onSelect(); }}
+            onPointerOver={event => { event.stopPropagation(); onHover(bundle.edges[0]!.id); }}
+            onPointerOut={() => onHover()}>
+            <tubeGeometry args={[curve, 24, Math.max(0.34, radius + 0.15), 4, false]} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+        <mesh raycast={() => null}>
+            <tubeGeometry args={[curve, 24, radius, 6, false]} />
+            <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
+        </mesh>
+        {showLabel && !dimmed && <Html position={labelPosition} center zIndexRange={[30, 20]}>
+            <button type="button" className="architecture-edge-label" onClick={onSelect} style={{ borderColor: color }}
+                aria-label={`Inspect ${bundle.count.toLocaleString()} relationships between ${labelOf(bundle.a)} and ${labelOf(bundle.b)}`}>
+                {kindsText(bundle)}
             </button>
         </Html>}
     </group>;
@@ -367,7 +417,7 @@ function FitArchitecture({ model, planar, resetKey, controls, active }: {
     return null;
 }
 
-export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeId, onSelect, onSelectEdge, onOpen, onClearSelection, active = true, planar = false, resetKey = 0, catalog, heightMetric = 'uniform', colorMetric = 'kind', hotspots, showHotspots = true, adaptiveLabels = false }: ArchitectureSceneProps) {
+export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeId, onSelect, onSelectEdge, onOpen, onClearSelection, active = true, planar = false, resetKey = 0, catalog, heightMetric = 'uniform', colorMetric = 'kind', hotspots, showHotspots = true, adaptiveLabels = false, bundled = false }: ArchitectureSceneProps) {
     const model: RenderGraph = useMemo(() => {
         const measures = new Map(graphModel.nodes.map(node => [node.id, catalog ? measureSourceNode(node, catalog) : undefined]));
         const bricks = catalog && heightMetric === 'lines' ? scopeBricks(graphModel.nodes, node => measures.get(node.id)?.lines) : undefined;
@@ -401,12 +451,26 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
     }, [model.edges]);
     const edgeGeometry = useMemo(() => {
         const result = new Map<string, ReturnType<typeof relationshipGeometry>>();
-        for (const edge of model.edges) {
+        for (const edge of bundled ? [] : model.edges) {
             const source = nodesById.get(edge.source), target = nodesById.get(edge.target);
             if (source && target) result.set(edge.id, relationshipGeometry(source, target, edgeOffsets.get(edge.id) ?? 0));
         }
         return result;
-    }, [model.edges, nodesById, edgeOffsets]);
+    }, [bundled, model.edges, nodesById, edgeOffsets]);
+    // Bundled maps draw one line per pair of parts, busiest pair first.
+    const bundles = useMemo(() => bundled ? bundleEdges(model.edges) : [], [bundled, model.edges]);
+    const bundleGeometry = useMemo(() => {
+        const result = new Map<string, ReturnType<typeof relationshipGeometry>>();
+        for (const bundle of bundles) {
+            const a = nodesById.get(bundle.a), b = nodesById.get(bundle.b);
+            if (a && b) result.set(bundle.id, relationshipGeometry(a, b, 0));
+        }
+        return result;
+    }, [bundles, nodesById]);
+    // Lines are neutral, so they never read as a role colour of the bricks. When the
+    // relationship buttons leave a single kind, the lines take that kind's hue.
+    const kindsShown = [...new Set(model.edges.map(edge => edge.type))];
+    const bundleColor = kindsShown.length === 1 ? edgeColor(kindsShown[0]!) : SCENE_PALETTE.bundle;
     const candidateId = hoveredId ?? selectedId;
     const focusId = candidateId && nodesById.has(candidateId) ? candidateId : undefined;
     const candidateEdgeId = hoveredEdgeId ?? selectedEdgeId;
@@ -433,13 +497,26 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
         }
         return counts;
     }, [model.edges, selectedId]);
-    const pulsePaths = useMemo(() => model.edges.flatMap(edge => {
-        const geometry = edgeGeometry.get(edge.id);
-        if (!geometry || !isDirectedEdge(edge.type)) return [];
-        const emphasized = edge.id === focusEdgeId || edge.source === focusId || edge.target === focusId;
-        return [{ id: edge.id, type: edge.type, points: geometry.points, color: edge.tint,
-            opacity: related.size > 0 && !emphasized ? 0.04 : edge.id === selectedEdgeId ? 0.95 : emphasized ? 0.8 : 0.65 }];
-    }), [model.edges, edgeGeometry, focusEdgeId, focusId, related, selectedEdgeId]);
+    const pulsePaths = useMemo(() => bundled
+        // Bundled maps: arrows run only along the lines in focus, one per direction that has
+        // relationships, so a map at rest stays still and the selection shows which way it flows.
+        ? bundles.flatMap(bundle => {
+            const geometry = bundleGeometry.get(bundle.id);
+            if (!geometry || !bundleInFocus(bundle, focusId, focusEdgeId)) return [];
+            const forward = bundle.edges.find(edge => edge.source === bundle.a);
+            const backward = bundle.edges.find(edge => edge.source !== bundle.a);
+            return [
+                ...(forward ? [{ id: `${bundle.id}:forward`, type: forward.type, points: geometry.points, color: bundleColor, opacity: 0.85 }] : []),
+                ...(backward ? [{ id: `${bundle.id}:backward`, type: backward.type, points: [...geometry.points].reverse(), color: bundleColor, opacity: 0.85 }] : []),
+            ];
+        })
+        : model.edges.flatMap(edge => {
+            const geometry = edgeGeometry.get(edge.id);
+            if (!geometry || !isDirectedEdge(edge.type)) return [];
+            const emphasized = edge.id === focusEdgeId || edge.source === focusId || edge.target === focusId;
+            return [{ id: edge.id, type: edge.type, points: geometry.points, color: edge.tint,
+                opacity: related.size > 0 && !emphasized ? 0.04 : edge.id === selectedEdgeId ? 0.95 : emphasized ? 0.8 : 0.65 }];
+        }), [bundled, bundles, bundleGeometry, bundleColor, model.edges, edgeGeometry, focusEdgeId, focusId, related, selectedEdgeId]);
     const floorY = Math.min(0, ...model.nodes.map(node => node.position[1])) - 0.14;
     const extent = Math.max(120, ...model.nodes.map(node => Math.max(Math.abs(node.position[0]), Math.abs(node.position[2])) * 2 + 40));
     return <div className="architecture-scene" data-testid="architecture-scene" data-projection={planar ? 'plan' : '3d'}
@@ -455,7 +532,17 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
             <gridHelper args={[extent, Math.min(80, Math.ceil(extent / 12)), SCENE_PALETTE.gridMajor, SCENE_PALETTE.gridMinor]} position={[0, floorY, 0]} />
             {model.platforms?.map(platform => <FolderPlatform key={platform.id} platform={platform} spot={folderSpotsShown?.get(platform.id)} />)}
             {model.nodes.filter(node => node.gravity).map(node => <GravityWell key={`gravity:${node.id}`} node={node} floorY={floorY} dimmed={related.size > 0 && !related.has(node.id)} />)}
-            {model.edges.map(edge => {
+            {bundles.map((bundle, index) => {
+                const geometry = bundleGeometry.get(bundle.id);
+                if (!geometry) return null;
+                const emphasized = bundleInFocus(bundle, focusId, focusEdgeId);
+                return <ConnectionBundle key={bundle.id} bundle={bundle} geometry={geometry} color={bundleColor}
+                    selected={bundle.edges.some(edge => edge.id === selectedEdgeId)} emphasized={emphasized}
+                    dimmed={related.size > 0 && !emphasized} faint={index >= CLEAR_BUNDLES}
+                    showLabel={bundle.edges.some(edge => edge.id === focusEdgeId)} labelOf={id => nodesById.get(id)?.label ?? id}
+                    onSelect={() => onSelectEdge(bundle.edges[0]!.id)} onHover={setHoveredEdgeId} />;
+            })}
+            {!bundled && model.edges.map(edge => {
                 const geometry = edgeGeometry.get(edge.id);
                 if (!geometry) return null;
                 const emphasized = edge.id === focusEdgeId || edge.source === focusId || edge.target === focusId;
