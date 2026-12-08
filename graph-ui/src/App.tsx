@@ -310,6 +310,7 @@ import ConfigPanel from './settings/ConfigPanel';
 import type { SettingsMeasurement } from './settings/SettingsPanel';
 import AddProjectIndexDialog from './projects/AddProjectIndexDialog';
 import ProjectSwitcher from './projects/ProjectSwitcher';
+import { projectShortName } from './projects/project-label';
 import type { ProjectsSource } from './projects/ProjectsPanel';
 import { ProjectWindows, useParamInAddress, type ProjectWindow } from './app/project-windows';
 import { MODEL_SUGGESTIONS, fetchCommand } from './settings/model-catalog';
@@ -1591,6 +1592,20 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
             cancelled = true;
         };
     }, [client]);
+
+    // The current project's folder, so the project switcher can show its short name
+    // ("codebase-memory-mcp") instead of the long name the server made from the whole path.
+    const [projectRoot, setProjectRoot] = useState<string>();
+    useEffect(() => {
+        setProjectRoot(undefined);
+        if (project.length === 0) return;
+        let current = true;
+        projectsSource.listProjects().then(
+            (projects) => { if (current) setProjectRoot(projects.find(entry => entry.name === project)?.root_path); },
+            () => { /* Without the folder the switcher keeps the full name. */ },
+        );
+        return () => { current = false; };
+    }, [project, projectsSource]);
 
     // ------------------------------------------------------- Kennzahlen ----
 
@@ -4803,7 +4818,7 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
     return (
         <AtlasChrome
             workspace={workspace}
-            projectSwitcher={<ProjectSwitcher currentProject={project} listProjects={projectsSource.listProjects}
+            projectSwitcher={<ProjectSwitcher currentProject={project} currentRootPath={projectRoot} listProjects={projectsSource.listProjects}
                 onSelectProject={openProject} onAddProject={() => setProjectsOpen(true)} indexActivity={indexActivity} />}
             onWorkspaceChange={value => { setDiagnosticsPath(undefined); changeWorkspace(value); }}
             onOpenBrowserAi={openAgentSettings}
@@ -4852,7 +4867,7 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
             guidance={guidance}
             workspacePanel={<>
                 <div hidden={workspace !== 'architecture'}>
-                <ArchitecturePanel projectName={project} overview={overview} active={workspace === 'architecture'}
+                <ArchitecturePanel projectName={project} projectLabel={projectShortName(project, projectRoot)} overview={overview} active={workspace === 'architecture'}
                     escapeTaken={helpOpen || entryOpen || overlayOpen || settingsOpen || projectsOpen}
                     onClearSelection={clearGraphSelection}
                     onSelectionEvidence={onSelectionEvidence}

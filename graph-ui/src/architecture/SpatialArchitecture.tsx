@@ -23,6 +23,8 @@ import './spatial-architecture.css';
 
 interface Props {
     project: string; generation?: string; graph: GraphData; overview: ArchitectureOverviewDto;
+    /** Short project name for the location bar ("codebase-memory-mcp"); the project name when not given. */
+    projectLabel?: string;
     view: SemanticView; filter: string; active: boolean; graphNote?: string;
     onSelect?: (node: GraphNode) => void; onClearSelection?: () => void; selectionPanel?: ReactNode;
     onSelectionEvidence?: SelectionEvidenceListener;
@@ -128,7 +130,7 @@ function BusiestConnections({ bundles, labelOf, onPick }: {
     </div>;
 }
 
-export default function SpatialArchitecture({ project, generation, graph, overview, view, filter, active, graphNote, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, onView, onFilter, coverage, place: liftedPlace, onPlace, navigation }: Props) {
+export default function SpatialArchitecture({ project, projectLabel, generation, graph, overview, view, filter, active, graphNote, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, onView, onFilter, coverage, place: liftedPlace, onPlace, navigation }: Props) {
     const [place, changePlace] = useLiftedPlace<SpatialPlace>(liftedPlace, onPlace, () => ({ planar: false }));
     const { planar } = place;
     // The place keeps the opened area or file and the hotspot area for Back and Forward (K27), but only the view
@@ -290,7 +292,7 @@ export default function SpatialArchitecture({ project, generation, graph, overvi
         </div>
         <div className="spatial-controls">
             <div className="atlas-arch-context">{navigation}
-            {(view === 'overview' || view === 'dependencies') && <nav aria-label="Architecture location"><button onClick={clearScope}>{project}</button>
+            {(view === 'overview' || view === 'dependencies') && <nav aria-label="Architecture location"><button onClick={clearScope} title={project}>{projectLabel ?? project}</button>
                 {areaPath && areaLevels(areaPath).map((level, index, levels) => <Fragment key={level}><span>/</span><button onClick={() => { changePlace({ areaPath: level, filePath: undefined }); setSelection(undefined); }}>{index ? level.slice(levels[index - 1].length + 1) : level}</button></Fragment>)}{filePath && <><span>/</span><span>{filePath.split('/').at(-1)}</span></>}
             </nav>}
             {view === 'hotspots' && (hotspotArea ? <nav aria-label="Hotspot area"><button onClick={clearScope}>All hotspots</button><span>/ {hotspotArea}</span></nav> : <span>All hotspots</span>)}

@@ -174,12 +174,14 @@ export interface Brick { height: number; floors?: number }
 
 /**
  * Height and floors of the source bricks on a map. Root files are the flat
- * baseline and outside areas are context: neither gets floors. A brick whose
- * size is unknown stays low and floorless, so it is never read as small.
+ * baseline and get no floors. Areas outside an opened area get floors by the
+ * same steps as everything else, so "6 floors" outside is as big as 6 floors
+ * inside. A brick whose size is unknown stays low and floorless, so it is never
+ * read as small.
  */
 export function scopeBricks(nodes: SemanticNode[], lines: (node: SemanticNode) => number | undefined): Map<string, Brick> {
     const rootFiles = (node: SemanticNode) => node.kind === 'area' && node.areaPath === '(root)';
-    const bricks = nodes.filter(node => (node.kind === 'area' || node.kind === 'file') && !node.external);
+    const bricks = nodes.filter(node => node.kind === 'area' || node.kind === 'file');
     return new Map(bricks.map(node => {
         const floors = rootFiles(node) ? undefined : sourceFloors(lines(node));
         const brick: Brick = floors ? { height: floors * FLOOR_HEIGHT, floors } : { height: rootFiles(node) ? 0.35 : 0.65 };

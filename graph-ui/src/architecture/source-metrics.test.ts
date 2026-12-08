@@ -87,7 +87,9 @@ describe('source size and language encoding', () => {
         expect(bricks.get('file:django/shortcuts.py')).toEqual({ floors: 1, height: FLOOR_HEIGHT });
         // A file without a measured size stays low and floorless instead of looking small.
         expect(bricks.get('area:django/conf')).toEqual({ height: 0.65 });
-        expect(model.nodes.filter(item => item.external).map(item => [item.id, bricks.get(item.id)])).toEqual([['area:(root)', undefined], ['area:tests', undefined]]);
+        // Outside areas get floors by the same steps as on the overview; root files stay the flat baseline.
+        expect(model.nodes.filter(item => item.external).map(item => [item.id, bricks.get(item.id)])).toEqual([
+            ['area:(root)', { height: 0.35 }], ['area:tests', { floors: sourceFloors(90000), height: sourceFloors(90000)! * FLOOR_HEIGHT }]]);
         const root = buildSemanticGraph(input, { view: 'overview' });
         const rootBricks = scopeBricks(root.nodes, item => measureSourceNode(item, catalog)?.lines);
         expect(rootBricks.get('area:(root)')).toEqual({ height: 0.35 });

@@ -26,6 +26,8 @@ const SystemArchitecture = lazy(() => import('./SystemArchitecture'));
 
 export interface ArchitecturePanelProps extends Pick<RepositoryMapProps, 'graph' | 'selection' | 'selectionPanel' | 'onSelect' | 'graphNote' | 'readSource'> {
     projectName: string;
+    /** Short project name for the location bar ("codebase-memory-mcp"); projectName when not given. */
+    projectLabel?: string;
     graphGeneration?: string;
     active?: boolean;
     /** Another surface (help, settings, a dialog) takes the keys: Alt+Left and Alt+Right stay with it. */
@@ -154,7 +156,7 @@ function HistoryControls({ history, place, onGo, onJump }: {
     </div>;
 }
 
-function ArchitectureWorkspace({ projectName, overview, loading = false, error, onRefresh, onNavigate, graph, selectionPanel, onSelect, onClearSelection, onSelectionEvidence, graphNote, graphGeneration, active = true, escapeTaken = false, coverage, systemArchitectureLoader }: ArchitecturePanelProps): JSX.Element {
+function ArchitectureWorkspace({ projectName, projectLabel, overview, loading = false, error, onRefresh, onNavigate, graph, selectionPanel, onSelect, onClearSelection, onSelectionEvidence, graphNote, graphGeneration, active = true, escapeTaken = false, coverage, systemArchitectureLoader }: ArchitecturePanelProps): JSX.Element {
     const storage = useMemo(browserStorage, []);
     /*
      * The place is the whole history entry (K27): subtab, opened area or file,
@@ -189,7 +191,7 @@ function ArchitectureWorkspace({ projectName, overview, loading = false, error, 
     const filter = place.view === 'routes' ? navigation.filter : '';
     const historyControls = <HistoryControls history={navigation.history} place={place} onGo={navigation.go} onJump={navigation.jump} />;
     const spatialProps = !systemView && ready && data && graph ? {
-        project: projectName, generation: graphGeneration, graph, overview: data,
+        project: projectName, projectLabel, generation: graphGeneration, graph, overview: data,
         view: place.view === 'dependencies' || place.view === 'structure' || place.view === 'behavior' ? 'overview' as const : place.view,
         filter, onFilter: openRouteGroup, active, graphNote, coverage, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, navigation: historyControls,
         onView: (view: ArchitectureView) => { onSelectionEvidence?.(undefined); setView(view); }, place: place.spatial, onPlace: changeSpatial,
@@ -205,7 +207,7 @@ function ArchitectureWorkspace({ projectName, overview, loading = false, error, 
             project={projectName} generation={graphGeneration} view={systemView} filter={filter} active={active}
             graph={graph} onSelect={onSelect} onClearSelection={onClearSelection} onSelectionEvidence={onSelectionEvidence} onNavigate={onNavigate} loader={systemArchitectureLoader}
             place={place.system} onPlace={changeSystem} navigation={historyControls} /></Suspense> : null}
-        {!systemView && !spatialProps && <div className="atlas-arch-context">{historyControls}<span>{projectName}</span></div>}
+        {!systemView && !spatialProps && <div className="atlas-arch-context">{historyControls}<span title={projectName}>{projectLabel ?? projectName}</span></div>}
         {!systemView && (!projectName ? <Empty>{text.chooseProject}</Empty> : loading ? <div role="status"><Empty>{text.loading}</Empty></div>
             : error ? <div role="alert" className="atlas-arch-empty" data-error="true"><p>{text.loadFailed}</p><p className="atlas-arch-error-detail">{error}</p>
                 {onRefresh && <button className="atlas-arch-action" onClick={onRefresh}>{text.retry}</button>}</div>

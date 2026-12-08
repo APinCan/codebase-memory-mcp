@@ -126,6 +126,23 @@ describe('ProjectSwitcher', () => {
         expect(button('current-source')).not.toBeNull();
     });
 
+    it('shows the folder of a project named after its path, and keeps the stored name for selecting', async () => {
+        const stored = 'home-user-cbm-codebase-memory-mcp';
+        const list = vi.fn().mockResolvedValue([{ name: stored, root_path: '/home/user/cbm/codebase-memory-mcp' }]);
+        await act(async () => root.render(<ProjectSwitcher currentProject={stored} currentRootPath="/home/user/cbm/codebase-memory-mcp"
+            listProjects={list} onSelectProject={onSelectProject} onAddProject={onAddProject} />));
+        const summary = container.querySelector('summary')!;
+        expect(summary.querySelector('.atlas-project-switcher-name')?.textContent).toBe('codebase-memory-mcp');
+        expect(summary.getAttribute('aria-label')).toBe('Switch project: codebase-memory-mcp');
+        // The tooltip keeps the stored name, which tools and links use, and the folder path.
+        expect(summary.getAttribute('title')).toBe(`${stored}\n/home/user/cbm/codebase-memory-mcp`);
+        expect(list).not.toHaveBeenCalled();
+        await click(summary);
+        const row = button('codebase-memory-mcp')!;
+        expect(row.querySelector('.atlas-project-result-name')?.textContent).toBe('codebase-memory-mcpCurrent');
+        expect(row.getAttribute('title')).toBe(stored);
+    });
+
     it('reopens indexing progress without switching the active project', async () => {
         await render(async () => [{ name: currentProject }], { name: 'new-repo', status: 'indexing' });
         await click(container.querySelector('summary'));

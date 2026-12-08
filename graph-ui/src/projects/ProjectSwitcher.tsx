@@ -3,11 +3,14 @@ import type { JSX } from 'react';
 import type { ProjectEntry } from '../provider/rpc-schemas';
 import { projectSwitcherStrings as text } from './project-switcher-strings';
 import { projectPickerPlacement } from './project-picker-placement';
+import { projectShortName } from './project-label';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
 import './project-switcher.css';
 
 interface ProjectSwitcherProps {
     currentProject: string;
+    /** The current project's folder, when known: the switcher then shows its short name. */
+    currentRootPath?: string;
     listProjects: () => Promise<readonly ProjectEntry[]>;
     onSelectProject: (name: string) => void;
     onAddProject: () => void;
@@ -87,6 +90,12 @@ export default function ProjectSwitcher(props: ProjectSwitcherProps): JSX.Elemen
         .sort((left, right) => Number(right.name === props.currentProject) - Number(left.name === props.currentProject)
             || left.name.localeCompare(right.name));
 
+    // The header shows the project's folder ("codebase-memory-mcp"), not the long name the
+    // server made from its whole path; the tooltip keeps the stored name and the path.
+    const currentRoot = props.currentRootPath ?? entries.find(entry => entry.name === props.currentProject)?.root_path;
+    const currentName = props.currentProject ? projectShortName(props.currentProject, currentRoot) : text.choose;
+    const currentTitle = [props.currentProject || text.choose, currentRoot].filter(Boolean).join('\n');
+
     return <details ref={disclosure} open={open} className="atlas-project-switcher"
         onKeyDown={(event) => {
             if (event.key !== 'Escape' || !open) return;
@@ -97,15 +106,14 @@ export default function ProjectSwitcher(props: ProjectSwitcherProps): JSX.Elemen
         onBlur={(event) => {
             if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) close();
         }}>
-        <summary ref={trigger} aria-label={text.switchProject(props.currentProject || text.choose)}
-            title={props.currentProject || text.choose}
+        <summary ref={trigger} aria-label={text.switchProject(currentName)} title={currentTitle}
             onClick={(event) => {
                 event.preventDefault();
                 if (!open) setStatus('loading');
                 setOpen(value => !value);
             }}>
             <span className="atlas-project-switcher-label">{text.project}</span>
-            <span className="atlas-project-switcher-name">{props.currentProject || text.choose}</span>
+            <span className="atlas-project-switcher-name">{currentName}</span>
             <span aria-hidden="true">⌄</span>
         </summary>
         {open && <div className="atlas-project-picker" style={placement}>
@@ -117,11 +125,11 @@ export default function ProjectSwitcher(props: ProjectSwitcherProps): JSX.Elemen
                 {status === 'ready' && projects.length === 0 && <p role="status">{text.empty}</p>}
                 {status === 'ready' && <ul>{projects.map(entry => <li key={entry.name}>
                     <button type="button" aria-current={entry.name === props.currentProject ? 'true' : undefined}
-                        onClick={() => {
+                        title={entry.name} onClick={() => {
                             close(true);
                             if (entry.name !== props.currentProject) props.onSelectProject(entry.name);
                         }}>
-                        <span className="atlas-project-result-name">{entry.name}
+                        <span className="atlas-project-result-name">{projectShortName(entry.name, entry.root_path)}
                             {entry.name === props.currentProject && <small>{text.current}</small>}</span>
                         {entry.root_path && <span className="atlas-project-result-path">{entry.root_path}</span>}
                     </button>
