@@ -14870,6 +14870,72 @@ TEST(pipeline_header_include_target_is_independent_of_registration_order) {
     PASS();
 }
 
+/* A C include names a FILE, never a symbol. The live index bound
+ * `<string.h>` to a TypeScript function called "string", `<limits.h>` to the
+ * project's own src/foundation/limits.h, and "../src/foundation/log.h" to a
+ * TypeScript log(): 599 of 3,820 C IMPORTS edges pointed at non-C files. */
+static void add_include_traps(cbm_gbuf_t *gb) {
+    cbm_gbuf_upsert_node(gb, "File", "log.h", "p.src.foundation.log.h.__file__",
+                         "src/foundation/log.h", 0, 0, "{}");
+    cbm_gbuf_upsert_node(gb, "File", "limits.h", "p.src.foundation.limits.h.__file__",
+                         "src/foundation/limits.h", 0, 0, "{}");
+    cbm_gbuf_upsert_node(gb, "File", "myconfig.h", "p.src.myconfig.h.__file__", "src/myconfig.h", 0,
+                         0, "{}");
+    cbm_gbuf_upsert_node(gb, "Function", "string", "p.ui.fmt.string", "ui/fmt.ts", 1, 3, "{}");
+    cbm_gbuf_upsert_node(gb, "Function", "log", "p.ui.log.log", "ui/log.ts", 1, 3, "{}");
+    cbm_gbuf_upsert_node(gb, "Function", "signal", "p.ui.sig.signal", "ui/sig.ts", 1, 3, "{}");
+}
+
+/* Resolve one include from `source_rel`; returns the target QN or NULL. */
+static const char *c_include_target(cbm_gbuf_t *gb, const char *source_rel, const char *path,
+                                    CBMImportKind kind) {
+    atomic_int cancelled = 0;
+    cbm_pipeline_ctx_t ctx = {
+        .project_name = "p",
+        .repo_path = "/tmp/p",
+        .gbuf = gb,
+        .registry = NULL,
+        .cancelled = &cancelled,
+    };
+    CBMImport imp = {.module_path = path, .local_name = "h", .kind = kind};
+    const cbm_gbuf_node_t *n =
+        cbm_pipeline_resolve_import_node(&ctx, source_rel, "p.tests.t.c.__file__", &imp, NULL);
+    return n ? n->qualified_name : NULL;
+}
+
+TEST(pipeline_c_include_names_a_file_never_a_symbol) {
+    cbm_gbuf_t *gb = cbm_gbuf_new("p", "/tmp/cbm_c_include_traps");
+    ASSERT_NOT_NULL(gb);
+    add_include_traps(gb);
+    const CBMImportKind quoted = CBM_IMPORT_KIND_DEFAULT;
+    const CBMImportKind angle = CBM_IMPORT_KIND_SYSTEM_INCLUDE;
+
+    /* "../" is folded against the includer's directory. */
+    ASSERT_STR_EQ(c_include_target(gb, "tests/t.c", "../src/foundation/log.h", quoted),
+                  "p.src.foundation.log.h.__file__");
+    /* A quoted include finds the header beside the includer. */
+    ASSERT_STR_EQ(c_include_target(gb, "src/foundation/limits.c", "limits.h", quoted),
+                  "p.src.foundation.limits.h.__file__");
+    /* System headers stay outside the project: no same-named symbol, and no
+     * same-named project header outside an include/ tree. */
+    ASSERT_NULL(c_include_target(gb, "tests/t.c", "string.h", angle));
+    ASSERT_NULL(c_include_target(gb, "tests/t.c", "signal.h", angle));
+    ASSERT_NULL(c_include_target(gb, "tests/t.c", "limits.h", angle));
+    /* A relative path names one place; a miss does not fall back to log(). */
+    ASSERT_NULL(c_include_target(gb, "tests/t.c", "../nowhere/log.h", quoted));
+    /* A match starts at a directory boundary: myconfig.h is not config.h. */
+    ASSERT_NULL(c_include_target(gb, "tests/t.c", "config.h", angle));
+
+    /* A libc's own headers live in include/: there <string.h> is the project's. */
+    cbm_gbuf_upsert_node(gb, "File", "string.h", "p.include.string.h.__file__", "include/string.h",
+                         0, 0, "{}");
+    ASSERT_STR_EQ(c_include_target(gb, "src/string/memcpy.c", "string.h", angle),
+                  "p.include.string.h.__file__");
+
+    cbm_gbuf_free(gb);
+    PASS();
+}
+
 /* #768 end-to-end: `import { A, B } from './lib'` must survive the REAL
  * pipeline (extract -> gbuf dedup -> raw SQLite dump) as TWO IMPORTS edges
  * with distinct local_name — and the dumped DB must satisfy its own schema.
@@ -23682,6 +23748,7 @@ SUITE(pipeline) {
     RUN_TEST(pipeline_cpp_overloads_are_listed_as_variants_c1);
     RUN_TEST(pipeline_semantic_version_3_index_is_rebuilt_in_full_c1);
     RUN_TEST(pipeline_header_include_target_is_independent_of_registration_order);
+    RUN_TEST(pipeline_c_include_names_a_file_never_a_symbol);
     RUN_TEST(pipeline_imports_multi_symbol_edges);
     RUN_TEST(pipeline_go_cross_package_call);
     RUN_TEST(pipeline_swift_cross_package_import);

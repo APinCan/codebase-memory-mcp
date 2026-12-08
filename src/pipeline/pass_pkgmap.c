@@ -1833,37 +1833,6 @@ static bool node_in_php_file(const cbm_gbuf_node_t *n) {
     return n && n->file_path && cbm_language_for_filename(path_leaf(n->file_path)) == CBM_LANG_PHP;
 }
 
-static bool is_header_include(const char *path) {
-    if (!path || !path[0]) {
-        return false;
-    }
-    static const char *header_exts[] = {".h", ".hh", ".hpp", ".hxx", ".inc", ".inl", ".ipp", NULL};
-    for (const char **ext = header_exts; *ext; ext++) {
-        size_t path_len = strlen(path);
-        size_t ext_len = strlen(*ext);
-        if (path_len > ext_len && strcmp(path + path_len - ext_len, *ext) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool is_c_family_source(const char *source_rel) {
-    if (!source_rel || !source_rel[0]) {
-        return false;
-    }
-    static const char *exts[] = {".c", ".cc", ".cpp", ".cxx", ".c++",
-                                 ".h", ".hh", ".hpp", ".hxx", NULL};
-    for (const char **ext = exts; *ext; ext++) {
-        size_t path_len = strlen(source_rel);
-        size_t ext_len = strlen(*ext);
-        if (path_len > ext_len && strcmp(source_rel + path_len - ext_len, *ext) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* Directory depth of a repo-relative path: how many directories sit above it. */
 static int include_path_depth(const char *path) {
     int depth = 0;
@@ -1907,9 +1876,23 @@ static bool include_target_outranks(const cbm_gbuf_node_t *cand, const cbm_gbuf_
            strcmp(cand->qualified_name, best->qualified_name) < 0;
 }
 
+/* Does `path` name the file `want`? With whole_path the two must be equal;
+ * otherwise `want` may sit under any directory, but only at a '/' boundary:
+ * "src/string.h" ends with "string.h", "src/mystring.h" does not. */
+static bool path_names_file(const char *path, const char *want, bool whole_path) {
+    if (whole_path) {
+        return strcmp(path, want) == 0;
+    }
+    if (!ends_with(path, want)) {
+        return false;
+    }
+    size_t prefix = strlen(path) - strlen(want);
+    return prefix == 0 || path[prefix - 1] == '/';
+}
+
 static const cbm_gbuf_node_t *resolve_exact_file_node(const cbm_pipeline_ctx_t *ctx,
                                                       const char *file_path,
-                                                      const char *source_file_qn) {
+                                                      const char *source_file_qn, bool whole_path) {
     if (!ctx || !file_path || !file_path[0]) {
         return NULL;
     }
@@ -1946,9 +1929,9 @@ static const cbm_gbuf_node_t *resolve_exact_file_node(const cbm_pipeline_ctx_t *
                 continue;
             }
 
-            /* Tie-breaker: Ensure the candidate's actual file_path ends with the
-             * specific include path requested (e.g., 'a/util.h' instead of just 'util.h'). */
-            if (!ends_with(cand->file_path, file_path)) {
+            /* The candidate must live in the requested file ('a/util.h', not
+             * any other util.h), not merely share its name. */
+            if (!path_names_file(cand->file_path, file_path, whole_path)) {
                 continue;
             }
 
@@ -1967,42 +1950,117 @@ static const cbm_gbuf_node_t *resolve_exact_file_node(const cbm_pipeline_ctx_t *
     return best;
 }
 
-static const cbm_gbuf_node_t *resolve_header_include(const cbm_pipeline_ctx_t *ctx,
-                                                     const char *source_rel,
-                                                     const char *source_file_qn,
-                                                     const char *module_path) {
-    if (!is_c_family_source(source_rel) || !is_header_include(module_path)) {
-        return NULL;
+/* Join the including file's directory with a quoted include path and fold
+ * "." and ".." segments, the way the compiler finds `#include "x.h"` beside
+ * the includer: tests/a.c + "../src/log.h" → "src/log.h". Returns false when
+ * the path climbs above the repository root or does not fit in `out`. */
+static bool c_include_beside(const char *source_rel, const char *include, char *out,
+                             size_t out_size) {
+    char joined[PKGMAP_PATH_BUF];
+    const char *slash = source_rel ? strrchr(source_rel, '/') : NULL;
+    int n = slash ? snprintf(joined, sizeof(joined), "%.*s/%s", (int)(slash - source_rel),
+                             source_rel, include)
+                  : snprintf(joined, sizeof(joined), "%s", include);
+    if (n < 0 || (size_t)n >= sizeof(joined)) {
+        return false;
     }
 
-    const char *base = module_path;
-    if (base[0] == '.' && base[1] == '/') {
-        base += 2;
-    }
-
-    const cbm_gbuf_node_t *exact = resolve_exact_file_node(ctx, base, source_file_qn);
-    if (exact) {
-        return exact;
-    }
-
-    if (source_rel && source_rel[0]) {
-        char *dir = path_dirname(source_rel);
-        if (dir) {
-            char candidate[PKGMAP_PATH_BUF];
-            if (dir[0]) {
-                snprintf(candidate, sizeof(candidate), "%s/%s", dir, base);
-            } else {
-                snprintf(candidate, sizeof(candidate), "%s", base);
+    size_t len = 0;
+    out[0] = '\0';
+    for (const char *seg = joined; *seg;) {
+        const char *next = strchr(seg, '/');
+        size_t seg_len = next ? (size_t)(next - seg) : strlen(seg);
+        bool is_dot = seg_len == 1 && seg[0] == '.';
+        bool is_dotdot = seg_len == 2 && seg[0] == '.' && seg[1] == '.';
+        if (is_dotdot) {
+            if (len == 0) {
+                return false; /* above the repository root */
             }
-            free(dir);
-            exact = resolve_exact_file_node(ctx, candidate, source_file_qn);
-            if (exact) {
-                return exact;
+            char *prev = strrchr(out, '/');
+            len = prev ? (size_t)(prev - out) : 0;
+            out[len] = '\0';
+        } else if (seg_len > 0 && !is_dot) {
+            if (len + (len ? 1 : 0) + seg_len >= out_size) {
+                return false;
             }
+            if (len) {
+                out[len++] = '/';
+            }
+            memcpy(out + len, seg, seg_len);
+            len += seg_len;
+            out[len] = '\0';
+        }
+        seg = next ? next + 1 : seg + seg_len;
+    }
+    return len > 0;
+}
+
+/* Headers of the C standard library and POSIX. A project file of the same
+ * name elsewhere (src/foundation/limits.h) is not what `<limits.h>` means. */
+static bool is_c_standard_header(const char *path) {
+    static const char *const headers[] = {
+        /* C89 - C23 */
+        "assert.h", "complex.h", "ctype.h", "errno.h", "fenv.h", "float.h", "inttypes.h",
+        "iso646.h", "limits.h", "locale.h", "math.h", "setjmp.h", "signal.h", "stdalign.h",
+        "stdarg.h", "stdatomic.h", "stdbit.h", "stdbool.h", "stdckdint.h", "stddef.h", "stdint.h",
+        "stdio.h", "stdlib.h", "stdnoreturn.h", "string.h", "tgmath.h", "threads.h", "time.h",
+        "uchar.h", "wchar.h", "wctype.h",
+        /* POSIX and common system headers */
+        "aio.h", "alloca.h", "arpa/inet.h", "dirent.h", "dlfcn.h", "execinfo.h", "fcntl.h",
+        "fnmatch.h", "ftw.h", "glob.h", "grp.h", "iconv.h", "langinfo.h", "libgen.h", "malloc.h",
+        "mqueue.h", "net/if.h", "netdb.h", "netinet/in.h", "netinet/tcp.h", "poll.h", "pthread.h",
+        "pwd.h", "regex.h", "sched.h", "search.h", "semaphore.h", "spawn.h", "strings.h",
+        "sys/epoll.h", "sys/file.h", "sys/inotify.h", "sys/ioctl.h", "sys/ipc.h", "sys/mman.h",
+        "sys/param.h", "sys/resource.h", "sys/select.h", "sys/socket.h", "sys/stat.h",
+        "sys/statvfs.h", "sys/sysctl.h", "sys/time.h", "sys/times.h", "sys/types.h", "sys/uio.h",
+        "sys/un.h", "sys/utsname.h", "sys/wait.h", "syslog.h", "termios.h", "unistd.h", "utime.h",
+        "wordexp.h", NULL};
+    for (const char *const *h = headers; *h; h++) {
+        if (strcmp(path, *h) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* C, C++ and Objective-C `#include` / `#import` name a FILE, never a symbol,
+ * so only a project file can be the target:
+ *   1. `#include "x.h"` is looked up beside the includer first ("../" folded);
+ *   2. a standard header (<string.h>, <sys/stat.h>) is the system's own and
+ *      matches only a libc-style include/ tree (include/string.h), never an
+ *      unrelated same-named file such as src/foundation/limits.h;
+ *   3. anything else matches a project file whose path ends with it at a
+ *      directory boundary: `<linux/mm.h>` → include/linux/mm.h.
+ * Nothing found → NULL: the header is outside the project. The generic import
+ * strategies are never tried, because they guess by NAME and turned
+ * `<string.h>` into an edge to a TypeScript function called "string". */
+static const cbm_gbuf_node_t *resolve_c_include(const cbm_pipeline_ctx_t *ctx,
+                                                const char *source_rel, const char *source_file_qn,
+                                                const CBMImport *imp) {
+    const char *path = imp->module_path;
+    char want[PKGMAP_PATH_BUF];
+
+    if (imp->kind != CBM_IMPORT_KIND_SYSTEM_INCLUDE &&
+        c_include_beside(source_rel, path, want, sizeof(want))) {
+        const cbm_gbuf_node_t *beside = resolve_exact_file_node(ctx, want, source_file_qn, true);
+        if (beside) {
+            return beside;
         }
     }
 
-    return NULL;
+    /* "./x.h" and "../x.h" name one place, already tried above. */
+    if (strncmp(path, "./", 2) == 0 || strncmp(path, "../", 3) == 0) {
+        return NULL;
+    }
+
+    if (is_c_standard_header(path)) {
+        int n = snprintf(want, sizeof(want), "include/%s", path);
+        if (n < 0 || (size_t)n >= sizeof(want)) {
+            return NULL;
+        }
+        return resolve_exact_file_node(ctx, want, source_file_qn, false);
+    }
+    return resolve_exact_file_node(ctx, path, source_file_qn, false);
 }
 
 /* Resolve a sibling-file import: a bare path/name (no leading "./") that names
@@ -2754,12 +2812,9 @@ const cbm_gbuf_node_t *cbm_pipeline_resolve_import_node(const cbm_pipeline_ctx_t
         return resolve_kustomize_entry(ctx, source_rel, imp->module_path);
     }
 
-    /* Prefer exact header-file nodes for C/C++ includes so same-stem source or
-     * module nodes do not steal the edge target. */
-    const cbm_gbuf_node_t *header_target =
-        resolve_header_include(ctx, source_rel, source_file_qn, imp->module_path);
-    if (header_target) {
-        return header_target;
+    /* Every C/C++/ObjC import is an #include path: it names a file. */
+    if (src_lang == CBM_LANG_C || src_lang == CBM_LANG_CPP || src_lang == CBM_LANG_OBJC) {
+        return resolve_c_include(ctx, source_rel, source_file_qn, imp);
     }
 
     /* PHP class imports covered by a composer psr-4 prefix name exactly one

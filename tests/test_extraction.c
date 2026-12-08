@@ -3976,6 +3976,24 @@ TEST(c_imports) {
     PASS();
 }
 
+/* `<x.h>` is searched on the include path, `"x.h"` beside the file first.
+ * The brackets are stripped from module_path, so the kind keeps the form. */
+TEST(c_imports_mark_angle_bracket_includes) {
+    CBMFileResult *r =
+        extract("#include <stdio.h>\n#include \"mylib.h\"\n", CBM_LANG_C, "t", "main.c");
+    ASSERT_NOT_NULL(r);
+    ASSERT_EQ(r->imports.count, 2);
+    for (int i = 0; i < r->imports.count; i++) {
+        const CBMImport *imp = &r->imports.items[i];
+        CBMImportKind want = strcmp(imp->module_path, "stdio.h") == 0
+                                 ? CBM_IMPORT_KIND_SYSTEM_INCLUDE
+                                 : CBM_IMPORT_KIND_DEFAULT;
+        ASSERT_EQ(imp->kind, want);
+    }
+    cbm_free_result(r);
+    PASS();
+}
+
 /* Every header keeps its includes inside its include guard, and plenty of
  * sources include behind `#ifdef`. Reading only the top level of the file
  * left a guarded header with no imports at all. */
@@ -12533,6 +12551,7 @@ SUITE(extraction) {
     RUN_TEST(java_imports);
     RUN_TEST(rust_imports);
     RUN_TEST(c_imports);
+    RUN_TEST(c_imports_mark_angle_bracket_includes);
     RUN_TEST(c_imports_inside_preprocessor_blocks);
     RUN_TEST(ruby_imports);
     RUN_TEST(lua_imports);

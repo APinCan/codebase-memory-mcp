@@ -1195,12 +1195,17 @@ static void parse_c_imports_in(CBMExtractCtx *ctx, TSNode parent, int depth) {
         }
 
         char *path = strip_quotes(a, cbm_node_text(a, path_node, ctx->source));
+        /* `<x.h>` is looked up on the include path, `"x.h"` beside the file
+         * first: the resolver needs to know which one it was. */
+        bool angle = path && path[0] == '<';
         path = strip_angle_brackets(a, path);
         if (!path || !path[0]) {
             continue;
         }
 
-        CBMImport imp = {.local_name = path_last(a, path), .module_path = path};
+        CBMImport imp = {.local_name = path_last(a, path),
+                         .module_path = path,
+                         .kind = angle ? CBM_IMPORT_KIND_SYSTEM_INCLUDE : CBM_IMPORT_KIND_DEFAULT};
         cbm_imports_push(&ctx->result->imports, a, imp);
     } while (ts_tree_cursor_goto_next_sibling(&cursor));
     ts_tree_cursor_delete(&cursor);

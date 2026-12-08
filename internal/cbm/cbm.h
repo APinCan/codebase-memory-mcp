@@ -388,13 +388,15 @@ typedef struct {
                                      // guard's unique-name exemption. Default false.
 } CBMCall;
 
-// What an import statement names, when the syntax says so. Only PHP's
-// `use function` / `use const` set a non-default kind today: they name a
-// namespace MEMBER, so they must never be mapped to a class file (#1186).
+// What an import statement names, when the syntax says so. PHP's
+// `use function` / `use const` name a namespace MEMBER, so they must never be
+// mapped to a class file (#1186). A C-family `#include <x.h>` names a header
+// on the compiler's include path, not one beside the including file.
 typedef enum {
-    CBM_IMPORT_KIND_DEFAULT = 0, // module / class / namespace (language default)
-    CBM_IMPORT_KIND_FUNCTION,    // PHP `use function A\b`
-    CBM_IMPORT_KIND_CONST,       // PHP `use const A\B`
+    CBM_IMPORT_KIND_DEFAULT = 0,    // module / class / namespace (language default)
+    CBM_IMPORT_KIND_FUNCTION,       // PHP `use function A\b`
+    CBM_IMPORT_KIND_CONST,          // PHP `use const A\B`
+    CBM_IMPORT_KIND_SYSTEM_INCLUDE, // C/C++/ObjC `#include <x.h>` (angle brackets)
 } CBMImportKind;
 
 typedef struct {
