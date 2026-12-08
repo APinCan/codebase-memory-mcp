@@ -102,15 +102,16 @@ export interface FileLink {
  *   env      an environment variable it reads (HOME, CBM_CACHE_DIR)
  *   request  a network address it requests (/api/users, https://…)
  *   image    a container image it builds on or runs (ubuntu)
+ *   library  a library it imports (react, stdio.h); counted once per importing file
  */
-export type ExternalKind = 'program' | 'env' | 'request' | 'image';
+export type ExternalKind = 'program' | 'env' | 'request' | 'image' | 'library';
 export interface ExternalLink {
     /** The file whose code makes the connection. */
     source: string;
     kind: ExternalKind;
-    /** The program, variable, address or image, as indexed. */
+    /** The program, variable, address, image or library, as indexed. */
     name: string;
-    /** How many places in that file make it. */
+    /** How many places in that file make it (1 for a library the file imports). */
     count: number;
 }
 

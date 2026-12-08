@@ -66,6 +66,19 @@ TEST(infrascan_http_route_literal_guard_rejects_text_comparisons) {
     PASS();
 }
 
+/* Formatting or printing a path fills in a template and sends nothing: the C
+ * route extractor's cbm_arena_sprintf(a, "/{pk}/%s", name) is not a request. */
+TEST(infrascan_http_route_literal_guard_rejects_text_formatting) {
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/{pk}/%s", "cbm_arena_sprintf"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/%s", "snprintf"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/users/%d", "fmt.Sprintf"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/%s", "String.format"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/health", "printf"));
+    ASSERT_TRUE(cbm_service_pattern_is_http_route_literal("/api/format", "fetch"));
+    ASSERT_TRUE(cbm_service_pattern_is_http_route_literal("/api/orders", "client.formatted"));
+    PASS();
+}
+
 /* #1250: client-side navigation is recognised only in the JS/TS family; genuine
  * HTTP clients and route registrations are never mistaken for it, and with the
  * file-language gate off nothing is suppressed (no other language's recall). */
@@ -406,6 +419,7 @@ TEST(infrascan_http_calls_join_matching_handler_route) {
 SUITE(infrascan) {
     RUN_TEST(infrascan_http_route_literal_guard_rejects_filesystem_paths);
     RUN_TEST(infrascan_http_route_literal_guard_rejects_text_comparisons);
+    RUN_TEST(infrascan_http_route_literal_guard_rejects_text_formatting);
     RUN_TEST(infrascan_http_route_literal_guard_rejects_document_extensions);
     RUN_TEST(infrascan_client_navigation_is_js_family_only);
     RUN_TEST(infrascan_service_pattern_match_rejects_ids_inside_words);

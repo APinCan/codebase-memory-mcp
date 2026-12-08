@@ -3,7 +3,7 @@ import type { GraphData, GraphEdge, GraphNode } from '../galaxy/types';
 import { areaLevels, areaOf, areaTrail, MAP_RELATIONS } from './repository-map';
 import type { RouteGraphSnapshot } from './route-graph-source';
 import { countKinds, pairId } from './edge-bundles';
-import { externalParts, type ExternalItem } from './external-links';
+import { externalBoxRank, externalParts, type ExternalItem } from './external-links';
 import type { CallArea } from './hotspot-calls';
 
 export type SemanticView = 'overview' | 'dependencies' | 'entryPoints' | 'routes' | 'hotspots';
@@ -376,7 +376,9 @@ function placeExternal(boxes: SemanticNode[], all: SemanticNode[], platforms: Se
     const right = extents.length ? Math.max(...extents.map(extent => extent[0])) : 0;
     const middle = extents.length ? (Math.min(...extents.map(extent => extent[1])) + Math.max(...extents.map(extent => extent[2]))) / 2 : 0;
     const x = right + 36;
-    boxes.forEach((node, index) => { node.position = [x, 1.68, middle + (index - (boxes.length - 1) / 2) * spacing]; });
+    // In the kinds' own order (libraries first), not the map's id order.
+    [...boxes].sort((a, b) => externalBoxRank(a.id) - externalBoxRank(b.id))
+        .forEach((node, index) => { node.position = [x, 1.68, middle + (index - (boxes.length - 1) / 2) * spacing]; });
     return { id: 'hierarchy:external', path: '', label: 'External', position: [x, 1.6, middle], width: 30, depth: boxes.length * spacing + 16, level: 1 };
 }
 

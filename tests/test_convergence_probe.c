@@ -689,6 +689,30 @@ TEST(cp_graphql_calls_python_execute) {
     PASS();
 }
 
+/* C4 — C GraphQL parser: its own gql_* helpers are plain calls.
+ * No GraphQL client library on the list is C or C++, so gql_name_start()
+ * matching the Python "gql" id is only a name. Before: each helper call was
+ * a GRAPHQL_CALLS edge to "(anonymous operation)" and its CALLS edge was lost. */
+TEST(cp_graphql_c_parser_helpers_are_plain_calls) {
+    static const CP_File meaningful[] = {
+        {"src/gql_scan.c",
+         "#include <stdbool.h>\n\n"
+         "static bool gql_name_start(unsigned char c) {\n"
+         "    return c == '_' || (c >= 'a' && c <= 'z');\n}\n\n"
+         "bool gql_name_char(unsigned char c) {\n"
+         "    return gql_name_start(c) || (c >= '0' && c <= '9');\n}\n"}};
+    CP_Proj lp;
+    cbm_store_t *store =
+        cp_index_parallel(&lp, meaningful, (int)(sizeof(meaningful) / sizeof(meaningful[0])));
+    int graphql = cp_edges(store, lp.project, "GRAPHQL_CALLS");
+    int calls = cp_edges(store, lp.project, "CALLS");
+    if (graphql != 0 || calls < 1) cp_diag(store, lp.project, "graphql_calls/c_parser_helpers");
+    cp_cleanup(&lp, store);
+    ASSERT_EQ(graphql, 0);
+    ASSERT_TRUE(calls >= 1);
+    PASS();
+}
+
 /* ══════════════════════════════════════════════════════════════════
  * AREA D — LSP call-resolution corners
  * ══════════════════════════════════════════════════════════════════ */
@@ -1568,6 +1592,7 @@ SUITE(convergence_probe) {
     RUN_TEST(cp_trpc_calls_ts_procedure);
     /* C3 Python GraphQL execute — EXPECTED GREEN */
     RUN_TEST(cp_graphql_calls_python_execute);
+    RUN_TEST(cp_graphql_c_parser_helpers_are_plain_calls);
 
     /* ── AREA D1: Closures/lambdas (3 cases) ─────────── */
     /* D1a Go closure           — EXPECTED GREEN */

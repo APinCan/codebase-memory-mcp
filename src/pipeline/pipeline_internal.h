@@ -823,6 +823,38 @@ const cbm_gbuf_node_t *cbm_pipeline_resolve_import_node(const cbm_pipeline_ctx_t
                                                         const CBMImport *imp,
                                                         CBMHashTable *namespace_map);
 
+/* ── Outside libraries a file imports ──────────────────────────────
+ *
+ * An import that names no project file can still name something real: a
+ * system header (#include <stdio.h>), a package (import React from "react",
+ * import numpy, import "net/http"). The import passes collect these per file
+ * and store them on the File node as "libraries": ["react", "stdio.h"], which
+ * the repository map lists as the code's outside libraries.
+ *
+ *   cbm_file_libraries_t libs = {0};
+ *   for each import the resolver could not place:
+ *       cbm_file_libraries_add(&libs, ctx, rel, imp);
+ *   cbm_file_libraries_write(&libs, file_node);
+ */
+enum { CBM_FILE_LIBRARY_CAP = 64, CBM_FILE_LIBRARY_NAME = 128 };
+typedef struct {
+    char names[CBM_FILE_LIBRARY_CAP][CBM_FILE_LIBRARY_NAME]; /* distinct library names */
+    int count; /* names past CBM_FILE_LIBRARY_CAP are dropped */
+} cbm_file_libraries_t;
+
+/* The library an import names, for an import the resolver could not place:
+ * "stdio.h" for #include <stdio.h>, "react" for "react/jsx-runtime",
+ * "@scope/pkg" for "@scope/pkg/sub", "url" for "node:url", "os" for
+ * os.path, "net/http" for Go. False for anything else, such as a quoted
+ * include or a relative path that missed (a project file the index lacks). */
+bool cbm_import_library_name(const cbm_pipeline_ctx_t *ctx, const char *source_rel,
+                             const CBMImport *imp, char *out, size_t out_size);
+/* Adds the library an unplaced import names, once per library. */
+void cbm_file_libraries_add(cbm_file_libraries_t *libs, const cbm_pipeline_ctx_t *ctx,
+                            const char *source_rel, const CBMImport *imp);
+/* Stores the collected names on the File node as "libraries" (sorted). */
+void cbm_file_libraries_write(cbm_file_libraries_t *libs, const cbm_gbuf_node_t *file_node);
+
 /* PHP binding arrays borrow current result and graph strings. Free before
  * releasing/reloading the result; never cache this state across files. */
 typedef CBMPHPImportBindings cbm_php_vendor_names_t;

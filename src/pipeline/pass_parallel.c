@@ -1852,6 +1852,8 @@ static int create_imports_edges(cbm_pipeline_ctx_t *ctx, const CBMFileResult *re
         count = cbm_pipeline_php_create_import_edges(ctx, result, rel, file_qn, source_node,
                                                      namespace_map);
     } else {
+        /* Imports no project file answers may name outside libraries. */
+        cbm_file_libraries_t libs = {0};
         for (int j = 0; j < result->imports.count; j++) {
             CBMImport *imp = &result->imports.items[j];
             if (!imp->module_path) {
@@ -1866,8 +1868,11 @@ static int create_imports_edges(cbm_pipeline_ctx_t *ctx, const CBMFileResult *re
                 snprintf(imp_props, sizeof(imp_props), "{\"local_name\":\"%s\"}", esc_ln);
                 cbm_gbuf_insert_edge(ctx->gbuf, source_node->id, target->id, "IMPORTS", imp_props);
                 count++;
+            } else if (!target) {
+                cbm_file_libraries_add(&libs, ctx, rel, imp);
             }
         }
+        cbm_file_libraries_write(&libs, source_node);
     }
     free(file_qn);
     return count;
@@ -2745,6 +2750,15 @@ static void emit_service_edge(cbm_gbuf_t *gbuf, const cbm_gbuf_node_t *source,
                               CBMLanguage lang) {
     cbm_svc_kind_t svc = cbm_service_pattern_match(res->qualified_name);
     const char *arg = call->first_string_arg;
+
+    /* No GraphQL client library on the list is C or C++, so in C-family code a
+     * match is only a name: a GraphQL parser's own gql_name_start() helper
+     * matched the Python "gql" library and became a GraphQL request instead
+     * of a plain call. */
+    if (svc == CBM_SVC_GRAPHQL &&
+        (lang == CBM_LANG_C || lang == CBM_LANG_CPP || lang == CBM_LANG_OBJC)) {
+        svc = CBM_SVC_NONE;
+    }
 
     /* Also detect route registration by callee name suffix alone (handles unresolved
      * local variables like app.include_router where QN resolution fails). */

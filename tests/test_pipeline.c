@@ -14936,6 +14936,120 @@ TEST(pipeline_c_include_names_a_file_never_a_symbol) {
     PASS();
 }
 
+/* The library an import names, when the resolver found no project file. */
+static const char *library_of(cbm_gbuf_t *gb, const char *source_rel, const char *path,
+                              CBMImportKind kind, char *out, size_t out_size) {
+    atomic_int cancelled = 0;
+    cbm_pipeline_ctx_t ctx = {
+        .project_name = "p", .repo_path = "/tmp/p", .gbuf = gb, .cancelled = &cancelled};
+    CBMImport imp = {.module_path = path, .local_name = "x", .kind = kind};
+    return cbm_import_library_name(&ctx, source_rel, &imp, out, out_size) ? out : NULL;
+}
+
+TEST(pipeline_import_library_names) {
+    cbm_gbuf_t *gb = cbm_gbuf_new("p", "/tmp/cbm_import_libraries");
+    ASSERT_NOT_NULL(gb);
+    char name[CBM_FILE_LIBRARY_NAME];
+    const CBMImportKind plain = CBM_IMPORT_KIND_DEFAULT;
+    const CBMImportKind angle = CBM_IMPORT_KIND_SYSTEM_INCLUDE;
+    /* C: a system header as written; a quoted include that missed is the project's. */
+    ASSERT_STR_EQ(library_of(gb, "src/io.c", "stdio.h", angle, name, sizeof(name)), "stdio.h");
+    ASSERT_STR_EQ(library_of(gb, "src/io.c", "sys/stat.h", angle, name, sizeof(name)),
+                  "sys/stat.h");
+    ASSERT_NULL(library_of(gb, "src/io.c", "generated.h", plain, name, sizeof(name)));
+    /* JS/TS: the package, without its subpath; node: built-ins by their name. */
+    ASSERT_STR_EQ(library_of(gb, "ui/a.tsx", "react/jsx-runtime", plain, name, sizeof(name)),
+                  "react");
+    ASSERT_STR_EQ(library_of(gb, "ui/a.ts", "@react-three/fiber/native", plain, name, sizeof(name)),
+                  "@react-three/fiber");
+    ASSERT_STR_EQ(library_of(gb, "ui/a.mjs", "node:url", plain, name, sizeof(name)), "url");
+    ASSERT_NULL(library_of(gb, "ui/a.ts", "./missing", plain, name, sizeof(name)));
+    ASSERT_NULL(library_of(gb, "ui/a.ts", "@/components/x", plain, name, sizeof(name)));
+    /* Python: the top-level package; relative imports and __future__ are not libraries. */
+    ASSERT_STR_EQ(library_of(gb, "tools/a.py", "os.path.join", plain, name, sizeof(name)), "os");
+    ASSERT_STR_EQ(library_of(gb, "tools/a.py", "numpy", plain, name, sizeof(name)), "numpy");
+    ASSERT_NULL(library_of(gb, "tools/a.py", ".sibling", plain, name, sizeof(name)));
+    ASSERT_NULL(library_of(gb, "tools/a.py", "__future__", plain, name, sizeof(name)));
+    /* Go: the import path. Languages not covered yet record nothing. */
+    ASSERT_STR_EQ(library_of(gb, "cmd/main.go", "net/http", plain, name, sizeof(name)), "net/http");
+    ASSERT_NULL(library_of(gb, "src/lib.rs", "serde::Deserialize", plain, name, sizeof(name)));
+
+    /* Once per library, sorted, beside the File node's other properties. */
+    int64_t id = cbm_gbuf_upsert_node(gb, "File", "a.tsx", "p.ui.a.tsx.__file__", "ui/a.tsx", 0, 0,
+                                      "{\"is_test\":false}");
+    const cbm_gbuf_node_t *file = cbm_gbuf_find_by_id(gb, id);
+    ASSERT_NOT_NULL(file);
+    atomic_int cancelled = 0;
+    cbm_pipeline_ctx_t ctx = {
+        .project_name = "p", .repo_path = "/tmp/p", .gbuf = gb, .cancelled = &cancelled};
+    cbm_file_libraries_t libs = {0};
+    const char *specs[] = {"three", "react", "react/jsx-runtime", "./local"};
+    for (int i = 0; i < 4; i++) {
+        CBMImport imp = {.module_path = specs[i], .local_name = "x"};
+        cbm_file_libraries_add(&libs, &ctx, "ui/a.tsx", &imp);
+    }
+    cbm_file_libraries_write(&libs, file);
+    ASSERT_STR_EQ(file->properties_json, "{\"is_test\":false,\"libraries\":[\"react\",\"three\"]}");
+
+    cbm_gbuf_free(gb);
+    PASS();
+}
+
+/* End to end: the libraries land on the File nodes, and a package import is
+ * never bound to a same-named project symbol. Before, `from "node:url"` was
+ * an IMPORTS edge to whatever project function was called url. */
+TEST(pipeline_imports_record_outside_libraries) {
+    const char *files[] = {"web/app.ts", "web/helper.ts", "docs/trap.ts", "native/io.c",
+                           "native/io.h"};
+    const char *contents[] = {
+        "import React from 'react';\nimport { fileURLToPath } from 'node:url';\n"
+        "import { helper } from './helper';\n"
+        "export const f = () => helper(fileURLToPath(''));\n",
+        "export function helper(x: string) {\n  return x;\n}\n",
+        "export function url() {\n  return 1;\n}\n",
+        "#include <stdio.h>\n#include \"io.h\"\nint io(void) { return printf(\"x\"); }\n",
+        "int io(void);\n"};
+    if (setup_lang_repo(files, contents, 5) != 0)
+        FAIL("tmpdir");
+    char db[512];
+    snprintf(db, sizeof(db), "%s/test.db", g_lang_tmpdir);
+    cbm_pipeline_t *p = cbm_pipeline_new(g_lang_tmpdir, db, CBM_MODE_FULL);
+    ASSERT_NOT_NULL(p);
+    ASSERT_EQ(cbm_pipeline_run(p), 0);
+
+    sqlite3 *raw = NULL;
+    ASSERT_EQ(sqlite3_open(db, &raw), SQLITE_OK);
+    sqlite3_stmt *st = NULL;
+    ASSERT_EQ(sqlite3_prepare_v2(raw,
+                                 "SELECT file_path,json_extract(properties,'$.libraries') FROM nodes "
+                                 "WHERE label='File' AND json_extract(properties,'$.libraries') "
+                                 "IS NOT NULL ORDER BY file_path",
+                                 -1, &st, NULL),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    ASSERT_STR_EQ((const char *)sqlite3_column_text(st, 0), "native/io.c");
+    ASSERT_STR_EQ((const char *)sqlite3_column_text(st, 1), "[\"stdio.h\"]");
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    ASSERT_STR_EQ((const char *)sqlite3_column_text(st, 0), "web/app.ts");
+    ASSERT_STR_EQ((const char *)sqlite3_column_text(st, 1), "[\"react\",\"url\"]");
+    ASSERT_EQ(sqlite3_step(st), SQLITE_DONE);
+    sqlite3_finalize(st);
+    /* No import reaches the project's own url(). */
+    ASSERT_EQ(sqlite3_prepare_v2(raw,
+                                 "SELECT count(*) FROM edges e JOIN nodes t ON t.id=e.target_id "
+                                 "WHERE e.type='IMPORTS' AND t.file_path='docs/trap.ts'",
+                                 -1, &st, NULL),
+              SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(st), SQLITE_ROW);
+    ASSERT_EQ(sqlite3_column_int(st, 0), 0);
+    sqlite3_finalize(st);
+    sqlite3_close(raw);
+
+    cbm_pipeline_free(p);
+    teardown_lang_repo();
+    PASS();
+}
+
 /* #768 end-to-end: `import { A, B } from './lib'` must survive the REAL
  * pipeline (extract -> gbuf dedup -> raw SQLite dump) as TWO IMPORTS edges
  * with distinct local_name — and the dumped DB must satisfy its own schema.
@@ -23749,6 +23863,8 @@ SUITE(pipeline) {
     RUN_TEST(pipeline_semantic_version_3_index_is_rebuilt_in_full_c1);
     RUN_TEST(pipeline_header_include_target_is_independent_of_registration_order);
     RUN_TEST(pipeline_c_include_names_a_file_never_a_symbol);
+    RUN_TEST(pipeline_import_library_names);
+    RUN_TEST(pipeline_imports_record_outside_libraries);
     RUN_TEST(pipeline_imports_multi_symbol_edges);
     RUN_TEST(pipeline_go_cross_package_call);
     RUN_TEST(pipeline_swift_cross_package_import);

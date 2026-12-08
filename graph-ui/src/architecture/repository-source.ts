@@ -71,7 +71,7 @@ function readFileLinks(raw: Record<string, unknown>): FileLink[] | undefined {
     return links;
 }
 
-const EXTERNAL_KINDS: readonly string[] = ['program', 'env', 'request', 'image'];
+const EXTERNAL_KINDS: readonly string[] = ['program', 'env', 'request', 'image', 'library'];
 
 /**
  * The server's table of outside connections: rows of [source file, kind, name, count].

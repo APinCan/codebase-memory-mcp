@@ -34,10 +34,11 @@ describe('logical repository snapshot', () => {
     });
     it('reads the complete table of outside connections, and ignores one that is partial or malformed', () => {
         const base = { generation: 'g', nodes: [], edges: [] };
-        const rows = [['scripts/build.py', 'program', 'git', 2], ['src/app.c', 'env', 'HOME', 1]];
+        const rows = [['scripts/build.py', 'program', 'git', 2], ['src/app.c', 'env', 'HOME', 1], ['src/app.c', 'library', 'stdio.h', 1]];
         expect(readRepositorySnapshot({ ...base, external_links: rows, external_links_complete: true }).external_links).toEqual([
             { source: 'scripts/build.py', kind: 'program', name: 'git', count: 2 },
-            { source: 'src/app.c', kind: 'env', name: 'HOME', count: 1 }]);
+            { source: 'src/app.c', kind: 'env', name: 'HOME', count: 1 },
+            { source: 'src/app.c', kind: 'library', name: 'stdio.h', count: 1 }]);
         expect(readRepositorySnapshot({ ...base, external_links: rows, external_links_complete: false }).external_links).toBeUndefined();
         // A kind this client does not know would be drawn as something it is not.
         expect(readRepositorySnapshot({ ...base, external_links: [['a.c', 'socket', 'x', 1]], external_links_complete: true }).external_links).toBeUndefined();

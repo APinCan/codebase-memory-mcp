@@ -118,6 +118,8 @@ static bool map_add_file_links(sqlite3 *db, yyjson_mut_doc *doc, yyjson_mut_val 
  *   env      an environment variable  (CONFIGURES -> EnvVar, e.g. "HOME")
  *   request  a network address        (HTTP_CALLS / GRAPHQL_CALLS -> Route)
  *   image    a container image        (DEPENDS_ON / USAGE -> Image, e.g. "ubuntu")
+ *   library  a library it imports     (the File node's "libraries", e.g. "stdio.h",
+ *                                      "react"; count 1 per importing file)
  *
  * These targets have no file of their own, so the map's nodes and file_links
  * never include them.
@@ -126,13 +128,18 @@ static bool map_add_external_links(sqlite3 *db, yyjson_mut_doc *doc, yyjson_mut_
                                    const char *project) {
     return map_add_count_table(
         db, doc, root, project,
-        "SELECT s.file_path,CASE t.label WHEN 'Process' THEN 'program' WHEN 'EnvVar' "
-        "THEN 'env' WHEN 'Route' THEN 'request' ELSE 'image' END,t.name,count(*) "
+        "SELECT file,kind,name,sum(uses) FROM ("
+        "SELECT s.file_path AS file,CASE t.label WHEN 'Process' THEN 'program' WHEN 'EnvVar' "
+        "THEN 'env' WHEN 'Route' THEN 'request' ELSE 'image' END AS kind,t.name AS name,1 AS uses "
         "FROM edges e JOIN nodes s ON s.id=e.source_id JOIN nodes t ON t.id=e.target_id "
         "WHERE e.project=?1 AND coalesce(s.file_path,'')<>'' AND coalesce(t.name,'')<>'' AND ("
         "(e.type='SPAWNS' AND t.label='Process') OR (e.type='CONFIGURES' AND t.label='EnvVar') "
         "OR (e.type IN ('HTTP_CALLS','GRAPHQL_CALLS') AND t.label='Route') "
         "OR (e.type IN ('DEPENDS_ON','USAGE') AND t.label='Image')) "
+        "UNION ALL SELECT f.file_path,'library',lib.value,1 "
+        "FROM nodes f, json_each(f.properties,'$.libraries') lib "
+        "WHERE f.project=?1 AND f.label='File' AND coalesce(f.file_path,'')<>'' "
+        "AND json_valid(f.properties) AND coalesce(lib.value,'')<>'') "
         "GROUP BY 1,2,3 ORDER BY 1,2,3 LIMIT ?2",
         "external_links", "external_links_complete", MAP_EXTERNAL_LINK_LIMIT);
 }

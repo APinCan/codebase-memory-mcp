@@ -2350,6 +2350,25 @@ static const cbm_gbuf_node_t *resolve_kustomize_entry(const cbm_pipeline_ctx_t *
     return found;
 }
 
+/* JavaScript and the languages that import like it. */
+static bool es_import_language(CBMLanguage lang) {
+    return lang == CBM_LANG_JAVASCRIPT || lang == CBM_LANG_TYPESCRIPT || lang == CBM_LANG_TSX ||
+           lang == CBM_LANG_VUE || lang == CBM_LANG_SVELTE;
+}
+
+/* A bare ES specifier names a package, not a file: "react", "node:url",
+ * "@react-three/fiber". Relative and absolute paths, URLs and the usual
+ * alias prefixes ("@/x", "~/x", "#x") are not package names. */
+static bool es_package_specifier(const char *spec) {
+    if (!spec || !spec[0]) {
+        return false;
+    }
+    if (spec[0] == '.' || spec[0] == '/' || spec[0] == '~' || spec[0] == '#') {
+        return false;
+    }
+    return strncmp(spec, "@/", 2) != 0 && strstr(spec, "://") == NULL;
+}
+
 /* Language-generic strategies retain their ordering. PHP name imports with
  * no namespace information (and global uses) restrict candidates before any
  * winner is selected, so a non-PHP collision cannot hide a later PHP hit.
@@ -2399,8 +2418,14 @@ static const cbm_gbuf_node_t *resolve_import_strategies(
 
     /* Name-guess fallbacks below (Strategy 1b sibling-file, Strategy 3
      * symbol-name) are gated per importing-file language — see
-     * cbm_import_symbol_fallback_allowed (#1934). */
-    const bool symbol_fallback_allowed = cbm_import_symbol_fallback_allowed(src_lang);
+     * cbm_import_symbol_fallback_allowed (#1934). A package import in
+     * JavaScript or TypeScript is never guessed either: Strategy 1 already
+     * tried the tsconfig aliases and the project's own packages, so a miss
+     * means the package is outside the project. The guess bound
+     * `import { fileURLToPath } from "url"` to a <url> element of a sitemap. */
+    const bool symbol_fallback_allowed =
+        cbm_import_symbol_fallback_allowed(src_lang) &&
+        !(es_import_language(src_lang) && es_package_specifier(imp->module_path));
 
     /* Strategy 1b: sibling-file resolution for build/markup grammars whose
      * import string is a sibling filename or directory (SCSS partials, Just/
@@ -2843,6 +2868,109 @@ const cbm_gbuf_node_t *cbm_pipeline_resolve_import_node(const cbm_pipeline_ctx_t
     }
     return resolve_import_strategies(ctx, source_rel, source_file_qn, imp, namespace_map, src_lang,
                                      true);
+}
+
+/* ── Outside libraries a file imports ────────────────────────────── */
+
+/* Copies [text, text + len) into out as a C string; false when it does not fit. */
+static bool copy_span(char *out, size_t out_size, const char *text, size_t len) {
+    if (len == 0 || len >= out_size) {
+        return false;
+    }
+    memcpy(out, text, len);
+    out[len] = '\0';
+    return true;
+}
+
+bool cbm_import_library_name(const cbm_pipeline_ctx_t *ctx, const char *source_rel,
+                             const CBMImport *imp, char *out, size_t out_size) {
+    if (!imp || !imp->module_path || !imp->module_path[0] || !out || out_size == 0) {
+        return false;
+    }
+    const char *spec = imp->module_path;
+    const CBMLanguage lang = cbm_language_for_filename(path_leaf(source_rel ? source_rel : ""));
+    switch (lang) {
+    case CBM_LANG_C:
+    case CBM_LANG_CPP:
+    case CBM_LANG_OBJC:
+        /* #include <stdio.h>: the header as written. A quoted include that
+         * missed is a project header the index could not find, not a library. */
+        return imp->kind == CBM_IMPORT_KIND_SYSTEM_INCLUDE &&
+               copy_span(out, out_size, spec, strlen(spec));
+    case CBM_LANG_PYTHON: {
+        /* import numpy.linalg / from os.path import join: the top-level
+         * package ("numpy", "os"). A relative import or a module of the
+         * project that the resolver missed is not a library. */
+        if (spec[0] == '.' || strcmp(spec, "__future__") == 0 ||
+            python_import_module_in_project(ctx, source_rel, spec)) {
+            return false;
+        }
+        return copy_span(out, out_size, spec, strcspn(spec, ". "));
+    }
+    case CBM_LANG_GO:
+        /* import "net/http": Go import paths are already package names. */
+        return copy_span(out, out_size, spec, strcspn(spec, " "));
+    default:
+        if (!es_import_language(lang) || !es_package_specifier(spec)) {
+            return false;
+        }
+        /* "node:url" is the built-in "url"; "@scope/pkg/sub" is "@scope/pkg";
+         * "pkg/sub" is "pkg". */
+        if (strncmp(spec, "node:", 5) == 0) {
+            spec += 5;
+        }
+        const char *slash = strchr(spec, '/');
+        if (spec[0] == '@' && slash) {
+            slash = strchr(slash + 1, '/');
+        }
+        return copy_span(out, out_size, spec, slash ? (size_t)(slash - spec) : strlen(spec));
+    }
+}
+
+void cbm_file_libraries_add(cbm_file_libraries_t *libs, const cbm_pipeline_ctx_t *ctx,
+                            const char *source_rel, const CBMImport *imp) {
+    char name[CBM_FILE_LIBRARY_NAME];
+    if (!libs || libs->count >= CBM_FILE_LIBRARY_CAP ||
+        !cbm_import_library_name(ctx, source_rel, imp, name, sizeof(name))) {
+        return;
+    }
+    for (int i = 0; i < libs->count; i++) {
+        if (strcmp(libs->names[i], name) == 0) {
+            return; /* one entry per library, however many imports name it */
+        }
+    }
+    memcpy(libs->names[libs->count++], name, strlen(name) + 1);
+}
+
+static int compare_library_names(const void *a, const void *b) {
+    return strcmp((const char *)a, (const char *)b);
+}
+
+void cbm_file_libraries_write(cbm_file_libraries_t *libs, const cbm_gbuf_node_t *file_node) {
+    if (!libs || libs->count == 0 || !file_node) {
+        return;
+    }
+    /* Sorted, so the sequential and parallel passes write the same text. */
+    qsort(libs->names, (size_t)libs->count, sizeof(libs->names[0]), compare_library_names);
+    const char *old_json = file_node->properties_json ? file_node->properties_json : "{}";
+    yyjson_doc *old = yyjson_read(old_json, strlen(old_json), 0);
+    yyjson_mut_doc *doc = old ? yyjson_doc_mut_copy(old, NULL) : NULL;
+    yyjson_mut_val *root = doc ? yyjson_mut_doc_get_root(doc) : NULL;
+    yyjson_mut_val *names = doc ? yyjson_mut_arr(doc) : NULL;
+    if (root && yyjson_mut_is_obj(root) && names) {
+        for (int i = 0; i < libs->count; i++) {
+            yyjson_mut_arr_add_strcpy(doc, names, libs->names[i]);
+        }
+        yyjson_mut_obj_remove_key(root, "libraries");
+        yyjson_mut_obj_add_val(doc, root, "libraries", names);
+        char *json = yyjson_mut_write(doc, 0, NULL);
+        if (json) {
+            (void)cbm_gbuf_node_set_properties_json((cbm_gbuf_node_t *)file_node, json);
+            free(json);
+        }
+    }
+    yyjson_mut_doc_free(doc);
+    yyjson_doc_free(old);
 }
 
 /* PHP binding evidence is per File. The first field is canonical so its

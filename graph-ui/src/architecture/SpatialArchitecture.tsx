@@ -22,7 +22,7 @@ import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedba
 import ArchitectureHeading from './ArchitectureHeading';
 import { isLibraryFunction } from '../core/library-functions';
 import { isGeneratedFile } from '../core/generated-code';
-import { countNoun, externalKindOf, type ExternalItem } from './external-links';
+import { countNoun, externalKindOf, usesText, type ExternalItem } from './external-links';
 import './spatial-architecture.css';
 
 interface Props {
@@ -117,7 +117,7 @@ function SelectedConnections({ nodeId, edges, labelOf, onPick }: {
 
 /**
  * The names behind an External box or a line to it (git, HOME, /api/users …), busiest
- * first, each with how many places in the code reach it. The bars share the busiest's scale.
+ * first, each with how much code reaches it. The bars share the busiest's scale.
  */
 function ExternalItems({ id, items, limit, onMore }: { id: string; items: ExternalItem[]; limit: number; onMore: () => void }) {
     const kind = externalKindOf(id);
@@ -127,7 +127,7 @@ function ExternalItems({ id, items, limit, onMore }: { id: string; items: Extern
         <h4>{countNoun(kind, items.length)}</h4>
         {items.slice(0, limit).map(item => <div key={item.name} className="spatial-external-item" title={item.name}>
             <span className="spatial-link-name">{item.name}</span>
-            <span className="spatial-link-count">{item.count.toLocaleString()} {item.count === 1 ? 'place' : 'places'}</span>
+            <span className="spatial-link-count">{usesText(kind, item.count)}</span>
             <i style={{ width: `${Math.max(4, item.count / busiest * 100)}%` }} />
         </div>)}
         {items.length > limit && <button onClick={onMore}>{items.length - limit} more</button>}
@@ -431,7 +431,7 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                     {model.nodes.some(node => node.notLoaded) && <span className="spatial-legend-not-loaded"><i />Dashed: symbols not in the loaded sample</span>}
                     {/* One line per pair of parts; the three bars are the three thicknesses. */}
                     {bundled && pairs.length > 0 && <span className="spatial-legend-lines"><i /><i /><i />Lines: one per pair of parts, thicker from {BUNDLE_STEPS.map(compact).join(' and ')} relationships</span>}
-                    {model.nodes.some(node => node.kind === 'external') && <span className="spatial-legend-external"><i />External: programs, environment variables, network addresses and container images the code reaches</span>}
+                    {model.nodes.some(node => node.kind === 'external') && <span className="spatial-legend-external"><i />External: libraries, programs, environment variables, network addresses and container images the code reaches</span>}
                     {hotspotMarks && <span className="spatial-legend-hotspots"><b>◉</b>Hotspot: holds some of the most referenced code{hotspotPercents ? ' · % = its references against the top hotspot' : ''}</span>}
                 </div>
                 <SceneBoundary key={project}>
@@ -442,7 +442,7 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
             </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span>{model.nodes.length > 0 && hiddenNames > 0 && <span className="spatial-hidden-names">{hiddenNames} {hiddenNames === 1 ? 'name' : 'names'} hidden so labels do not overlap · point at a part{planar ? ' or zoom in' : ', zoom in or try Plan'} to read them</span>}<span>{planar ? 'Drag to pan' : 'Drag to orbit'} · scroll to zoom · select to inspect</span></div></div>
             <aside className="spatial-inspector" aria-label="Architecture inspector">
                 {selectedEdge ? <><span className="spatial-eyebrow">{selectedEdge.items ? 'Connection outside the repository' : selectedEdge.calls ? 'Calls of the selected hotspot' : 'Indexed connection'}</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
-                    {selectedEdge.items ? <p>{relationName(selectedEdge.type)} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'place' : 'places'} in the code, counted from the whole index</p>
+                    {selectedEdge.items ? <p>{relationName(selectedEdge.type)} · {usesText(externalKindOf(selectedEdge.target) ?? 'program', selectedEdge.count)} in the code, counted from the whole index</p>
                         : selectedEdge.calls ? <p>{selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'call' : 'calls'}, counted from the whole index</p>
                         : <p>{selectedEdge.type} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'relationship' : 'relationships'}{selectedEdge.evidence.length < selectedEdge.count ? ` · ${selectedEdge.evidence.length.toLocaleString()} of them in the loaded sample, listed below` : ''}</p>}
                     {selectedEdge.items && <ExternalItems id={selectedEdge.target} items={selectedEdge.items} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} />}

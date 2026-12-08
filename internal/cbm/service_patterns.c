@@ -862,6 +862,29 @@ static bool callee_compares_or_measures_text(const char *callee_name) {
     return false;
 }
 
+/*
+ * True when the callee formats or prints text: sprintf(buf, "/{pk}/%s", name),
+ * fmt.Sprintf("/users/%d", id), String.format("/api/%s", v), printf("/x\n").
+ * The literal is a template being filled in, not an address being requested:
+ * a Django route builder that writes "/{pk}/%s" sends nothing anywhere.
+ */
+static bool callee_formats_text(const char *callee_name) {
+    if (!callee_name) {
+        return false;
+    }
+    const char *method = callee_name;
+    const char *last_dot = strrchr(callee_name, '.');
+    const char *last_colon = strstr(callee_name, "::");
+    if (last_dot && last_dot[1]) {
+        method = last_dot + 1;
+    }
+    if (last_colon && last_colon[2]) {
+        method = last_colon + 2;
+    }
+    /* Every printf: sprintf, snprintf, asprintf, vsnprintf, cbm_arena_sprintf, Sprintf. */
+    return span_ends_with_ci(method, strlen(method), "printf") || strcmp(method, "format") == 0;
+}
+
 bool cbm_service_pattern_is_client_navigation(bool js_family, const char *callee_name) {
     if (!js_family || !callee_name || !callee_name[0]) {
         return false;
@@ -963,7 +986,7 @@ bool cbm_service_pattern_is_http_route_literal(const char *literal, const char *
         return false;
     }
     if (callee_is_delimiter_or_filesystem_builder(callee_name) ||
-        callee_compares_or_measures_text(callee_name)) {
+        callee_compares_or_measures_text(callee_name) || callee_formats_text(callee_name)) {
         return false;
     }
     if (has_filesystem_root(path) || has_hidden_config_segment(path) ||

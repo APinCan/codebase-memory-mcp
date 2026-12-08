@@ -231,6 +231,19 @@ describe('what the code reaches outside the repository', () => {
         const filtered = buildSemanticGraph(withOutside, { view: 'overview', filter: 'home' });
         expect(filtered.nodes.some(item => item.id === 'external:env')).toBe(true);
     });
+    it('lists the libraries the code imports first, one import per importing file', () => {
+        const model = buildSemanticGraph({ ...withOutside, external_links: [...withOutside.external_links!,
+            { source: 'src/api/server.ts', kind: 'library', name: 'express', count: 1 },
+            { source: 'src/service/users.ts', kind: 'library', name: 'express', count: 1 },
+            { source: 'src/store/db.ts', kind: 'library', name: 'pg', count: 1 }] }, { view: 'overview' });
+        // The kinds most code reaches stand first in the lane: every file imports something.
+        const boxes = model.nodes.filter(item => item.kind === 'external').sort((a, b) => a.position[2] - b.position[2]);
+        expect(boxes.map(item => item.id)).toEqual(['external:library', 'external:program', 'external:env', 'external:request']);
+        expect(boxes[0]).toMatchObject({ label: 'Libraries imported · 2', shortLabel: 'Libraries · 2' });
+        expect(boxes[0].items).toEqual([{ name: 'express', count: 2 }, { name: 'pg', count: 1 }]);
+        expect(boxes[0].detail).toBe('2 libraries · 3 imports in the code · from imports that name no project file in the index');
+        expect(model.edges.find(item => item.id === 'area:src/store→IMPORTS_LIBRARY→external:library')?.items).toEqual([{ name: 'pg', count: 1 }]);
+    });
     it('leaves External out when a relationship button narrows the map', () => {
         const model = buildSemanticGraph(withOutside, { view: 'overview', relations: ['CALLS'] });
         expect(model.nodes.some(item => item.kind === 'external')).toBe(false);
