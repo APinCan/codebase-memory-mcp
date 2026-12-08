@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Edges, Html, OrbitControls, OrthographicCamera } from '@react-three/drei';
 import { Box3, Color, CubicBezierCurve3, MOUSE, TOUCH, OrthographicCamera as ThreeOrthographicCamera, QuadraticBezierCurve3, Vector2, Vector3 } from 'three';
@@ -66,6 +66,10 @@ function dimensions(node: RenderNode): [number, number, number] {
 const LABEL_GAP = 6;
 const labelAnchorY = (node: RenderNode) => dimensions(node)[1] + 0.3;
 const LABEL_STYLE = { transform: `translate3d(-50%, calc(-100% - ${LABEL_GAP}px), 0)` };
+/** How many of its own heights a crowded Hotspots chip may rise before it hides: the free space above a dense cluster. */
+const LIFT_STEPS = 4;
+/** A chip raised `lift` pixels above its usual place to clear a crowded spot (label-space.ts placeSceneLabels). */
+const liftedStyle = (lift: number) => ({ transform: `translate3d(-50%, calc(-100% - ${LABEL_GAP + lift}px), 0)` });
 
 function centerOf(node: RenderNode): Vector3 {
     return new Vector3(...node.position).add(new Vector3(0, dimensions(node)[1] / 2, 0));
@@ -204,11 +208,15 @@ function ConnectionBundle({ bundle, geometry, color, selected, emphasized, dimme
     </group>;
 }
 
-function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labelVisible = true, onSelect, onOpen, onHover }: {
+function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labelVisible = true, labelLift = 0, labelLeader = false, onSelect, onOpen, onHover }: {
     node: RenderNode; selected: boolean; highlighted: boolean; dimmed: boolean;
     /** Relationships between this part and the selected part (both directions); unset when not connected. */
     linkCount?: number;
     labelVisible?: boolean;
+    /** Pixels the chip rose above its part to find a free place (label-space.ts placeSceneLabels). */
+    labelLift?: number;
+    /** The raised chip draws a thin line down to its part: nothing lies between them. */
+    labelLeader?: boolean;
     onSelect: () => void; onHover: (id?: string) => void;
     onOpen?: () => void;
 }) {
@@ -270,8 +278,9 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             <ringGeometry args={[Math.max(size[0], size[2]) * 0.65, Math.max(size[0], size[2]) * 0.65 + 0.12, 64]} />
             <meshBasicMaterial color={SCENE_PALETTE.selected} transparent opacity={0.85} depthWrite={false} />
         </mesh>}
-        <Html position={[0, labelAnchorY(node), 0]} style={LABEL_STYLE} zIndexRange={selected ? [60, 50] : [20, 10]}>
-            <button type="button" className={`architecture-node-label${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${labelVisible ? '' : ' is-hidden'}${node.notLoaded ? ' is-not-loaded' : ''}`}
+        <Html position={[0, labelAnchorY(node), 0]} style={labelLift ? liftedStyle(labelLift) : LABEL_STYLE} zIndexRange={selected ? [60, 50] : [20, 10]}>
+            <button type="button" className={`architecture-node-label${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}${labelVisible ? '' : ' is-hidden'}${labelLeader ? ' has-leader' : ''}${node.notLoaded ? ' is-not-loaded' : ''}`}
+                style={labelLeader ? { '--label-leader': `${labelLift + LABEL_GAP}px` } as CSSProperties : undefined} data-lift={labelLift || undefined}
                 data-kind={node.kind} aria-pressed={selected} onClick={onSelect} onDoubleClick={onOpen}
                 data-node-id={node.id} data-position={node.position.join(',')} data-label-visible={labelVisible}
                 data-lines={measure?.lines} data-height={size[1]} data-floors={node.floors} data-role={node.role} data-language={measure?.languages[0]?.name} data-gravity={node.gravity ?? 0} data-size-percent={node.sizePercent} data-gravity-percent={node.gravityPercent}
@@ -303,12 +312,15 @@ const folderPriority = (a: SemanticPlatform, b: SemanticPlatform) => Number(b.id
  * chip and no other name lies: the chips are placed first, then each folder
  * name takes a free corner of its platform or hides.
  */
-function SceneLabels({ model, priorityId, selectedId, preferredIds, cull, onVisible, onFolders }: {
+function SceneLabels({ model, priorityId, selectedId, preferredIds, cull, lift, onVisible, onFolders }: {
     model: RenderGraph; priorityId?: string; selectedId?: string;
     /** Parts connected to the selection: their labels claim space before unrelated ones. */
     preferredIds?: ReadonlySet<string>;
     cull: boolean;
-    onVisible: (ids: Set<string>) => void; onFolders: (spots: Map<string, number>) => void;
+    /** A crowded chip may rise above its part, up to LIFT_STEPS of its own height, before it hides. */
+    lift?: boolean;
+    /** The chips shown, how many pixels each raised chip rose, and the raised chips that draw a leader line. */
+    onVisible: (ids: Set<string>, lifts: Map<string, number>, leaders: Set<string>) => void; onFolders: (spots: Map<string, number>) => void;
 }) {
     const { camera, size, gl, events, invalidate } = useThree();
     // Html labels mount where drei puts them: the event source, else the canvas parent.
@@ -361,9 +373,11 @@ function SceneLabels({ model, priorityId, selectedId, preferredIds, cull, onVisi
                     return { x: (point.x + 1) * size.width / 2, y: (1 - point.y) * size.height / 2, align };
                 }) };
         });
-        const { visible: ids, folders: spots } = placeSceneLabels(chips, names, { priorityId, selectedId, cull, width: size.width, height: size.height, inset });
-        const key = [...ids].sort().join('|');
-        if (previous.current !== key) { previous.current = key; onVisible(ids); }
+        const { visible: ids, lifts, leaders, folders: spots } = placeSceneLabels(chips, names,
+            { priorityId, selectedId, cull, width: size.width, height: size.height, inset, liftSteps: lift ? LIFT_STEPS : 0 });
+        // Rounded so a sub-pixel change of a measured height does not render the scene again.
+        const key = [...ids].sort().map(id => `${id}:${Math.round(lifts.get(id) ?? 0)}${leaders.has(id) ? '/' : ''}`).join('|');
+        if (previous.current !== key) { previous.current = key; onVisible(ids, lifts, leaders); }
         const folderKey = [...spots].map(([id, spot]) => `${id}:${spot}`).join('|');
         if (previousFolders.current !== folderKey) { previousFolders.current = folderKey; onFolders(spots); }
         // Labels mount a moment after the scene; a few extra frames pick up their real size.
@@ -445,6 +459,11 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
     const [hoveredId, setHoveredId] = useState<string>();
     const [hoveredEdgeId, setHoveredEdgeId] = useState<string>();
     const [visibleHotspotLabels, setVisibleHotspotLabels] = useState<Set<string>>();
+    // Raised chips (Hotspots): how far each rose, and which draw a leader line down to their part.
+    const [raised, setRaised] = useState<{ lifts: Map<string, number>; leaders: Set<string> }>();
+    const showLabels = useCallback((ids: Set<string>, lifts: Map<string, number>, leaders: Set<string>) => {
+        setVisibleHotspotLabels(ids); setRaised({ lifts, leaders });
+    }, []);
     const culling = adaptiveLabels || model.view === 'hotspots';
     const hiddenNames = culling && visibleHotspotLabels ? model.nodes.filter(node => !visibleHotspotLabels.has(node.id)).length : 0;
     useEffect(() => { onHiddenNames?.(hiddenNames); }, [hiddenNames, onHiddenNames]);
@@ -565,13 +584,15 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
             {model.nodes.map(node => <ArchitectureNode key={node.id} node={node} linkCount={linkCounts.get(node.id)}
                 selected={node.id === selectedId} highlighted={related.has(node.id)} dimmed={related.size > 0 && !related.has(node.id)}
                 labelVisible={(!adaptiveLabels && model.view !== 'hotspots') || visibleHotspotLabels === undefined || visibleHotspotLabels.has(node.id) || node.id === selectedId || (adaptiveLabels && node.id === hoveredId)}
+                labelLift={raised?.lifts.get(node.id)} labelLeader={raised?.leaders.has(node.id)}
                 onSelect={() => onSelect(node.id)} onOpen={onOpen ? () => onOpen(node.id) : undefined} onHover={setHoveredId} />)}
             <OrbitControls ref={controls} makeDefault enabled={active} enableRotate={!planar} enableDamping={false}
                 mouseButtons={{ LEFT: planar ? MOUSE.PAN : MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: MOUSE.PAN }}
                 touches={{ ONE: planar ? TOUCH.PAN : TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
                 minZoom={0.15} maxZoom={60} rotateSpeed={0.5} zoomSpeed={0.8} maxPolarAngle={SCENE_MAX_TILT} zoomToCursor />
             <FitArchitecture model={model} planar={planar} resetKey={resetKey} controls={controls} active={active} />
-            <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} preferredIds={related} cull={culling} onVisible={setVisibleHotspotLabels} onFolders={setFolderSpotsShown} />
+            <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} preferredIds={related} cull={culling}
+                lift={model.view === 'hotspots'} onVisible={showLabels} onFolders={setFolderSpotsShown} />
         </Canvas>
         <div className="architecture-scene-guide" aria-hidden="true"><span>{planar ? 'PLAN' : '3D MAP'}</span>{planar ? 'Drag to pan · Scroll to zoom' : 'Drag to orbit · Right-drag to pan · Scroll to zoom'}</div>
     </div>;

@@ -70,35 +70,107 @@ export interface SceneLabelOptions {
     cull: boolean; width: number; height: number;
     /** labelInset of the measured chips. */
     inset: [number, number];
+    /**
+     * How many steps a crowded chip may rise above its part before it hides, each step its own
+     * height plus LIFT_GAP (Hotspots: functions of one file sit side by side and share one spot).
+     * Unset or 0: a crowded chip hides at once.
+     */
+    liftSteps?: number;
+}
+
+/** Pixels between a raised chip and the chip below it. */
+const LIFT_GAP = 4;
+/** A bit of leader line this short between two chips of a stack reads as a gap, not as a line. */
+const STACK_GAP = 8;
+
+/**
+ * How a raised chip, at x from `top` (its bottom) down to `bottom` (its part), still says which
+ * part it names:
+ *  - 'clear': nothing lies between the chip and its part, and a leader line runs down to it;
+ *  - 'stacked': the chips below fill the space but for small gaps, a stack of names on one spot
+ *    (the functions of one file) that reads as a list without any line;
+ *  - undefined: neither. A line would run from the chip onto the edge of another chip, which
+ *    reads as a relationship between the two, so the chip stays hidden.
+ */
+export function leaderKind(x: number, top: number, bottom: number, boxes: readonly LabelRect[]): 'clear' | 'stacked' | undefined {
+    const covers = boxes.filter(box => box.left <= x && box.right >= x && box.top < bottom && box.bottom > top)
+        .map(box => [Math.max(top, box.top), Math.min(bottom, box.bottom)] as const)
+        .sort((a, b) => a[0] - b[0]);
+    if (!covers.length) return 'clear';
+    let reached = top;
+    for (const [from, to] of covers) {
+        if (from - reached > STACK_GAP) return undefined;
+        reached = Math.max(reached, to);
+    }
+    return bottom - reached <= STACK_GAP ? 'stacked' : undefined;
 }
 
 /**
+ * Where the chips went: the ids shown, how many pixels each raised chip rose above its part, and
+ * the raised chips that draw a leader line down to it (a stacked chip needs none, see leaderKind).
+ */
+export interface ScenePlacement { visible: Set<string>; lifts: Map<string, number>; leaders: Set<string>; folders: Map<string, number> }
+
+/**
  * Chips first, in the given order with the priority chip in front: with
- * `cull` a chip that leaves the canvas or meets one placed before it hides.
+ * `cull` a chip that leaves the canvas or meets one placed before it is
+ * crowded. Every chip that fits at its part is placed before any crowded one
+ * moves, so raising a chip never pushes another out of its own place. A
+ * crowded chip then rises in steps (liftSteps) to the first free place above
+ * its part that still says which part it names (leaderKind): a clear column,
+ * where a leader line ties it to the part (ArchitectureScene), or the top of
+ * a stack of names on one spot. It hides when there is none.
+ *
  * Only the selected chip reserves the 96 px its extra rows take; a hovered
- * chip goes first but keeps its size, so hovering a shown chip hides none of
- * its neighbours, and hovering a box reveals its hidden chip. Folder names
- * then take the free corners (placeSecondaryLabels), placed around the chips
- * as they lie without the pointer: hovering must not make the names beside a
+ * chip goes first but keeps its size and its resting height, so hovering a
+ * shown chip hides none of its neighbours and never moves it out from under
+ * the pointer, and hovering a box reveals its hidden chip. Folder names then
+ * take the free corners (placeSecondaryLabels), placed around the chips as
+ * they lie without the pointer: hovering must not make the names beside a
  * chip jump to another corner and back.
  */
-export function placeSceneLabels(chips: readonly SceneChip[], folders: readonly SecondaryLabel[], options: SceneLabelOptions): { visible: Set<string>; folders: Map<string, number> } {
-    const place = (priorityId: string | undefined) => {
-        const occupied: LabelRect[] = [], boxes: LabelRect[] = [], visible = new Set<string>();
+export function placeSceneLabels(chips: readonly SceneChip[], folders: readonly SecondaryLabel[], options: SceneLabelOptions): ScenePlacement {
+    // The space a chip claims when raised by `lift` pixels; an unmeasured one keeps a margin.
+    const rectOf = (chip: SceneChip, height: number, lift: number) =>
+        labelRect(chip.x, chip.y - lift, chip.width, height, chip.measured ? options.inset : [-5, 0]);
+    const place = (priorityId: string | undefined, resting?: { lifts: ReadonlyMap<string, number>; leaders: ReadonlySet<string> }) => {
+        const occupied: LabelRect[] = [], boxes: LabelRect[] = [], visible = new Set<string>(), lifts = new Map<string, number>(), leaders = new Set<string>();
+        const fits = (rect: LabelRect) => rect.right >= 0 && rect.left <= options.width && rect.bottom >= 0 && rect.top <= options.height
+            && !occupied.some(other => labelsCollide(rect, other));
+        const claim = (chip: SceneChip, height: number, lift: number, leader: boolean) => {
+            visible.add(chip.id);
+            occupied.push(rectOf(chip, height, lift));
+            // A folder name may not sit under any part of a chip: its whole box counts.
+            boxes.push(labelRect(chip.x, chip.y - lift, chip.width, height, [0, 0]));
+            if (lift) lifts.set(chip.id, lift);
+            if (!leader) return;
+            // A leader line is kept free too: no later chip or name may cover it.
+            leaders.add(chip.id);
+            const line = { left: chip.x - 1, right: chip.x + 1, top: chip.y - lift + height / 2, bottom: chip.y + height / 2 };
+            occupied.push(line); boxes.push(line);
+        };
         const ordered = [...chips].sort((a, b) => Number(b.id === priorityId) - Number(a.id === priorityId));
+        const crowded: SceneChip[] = [];
         for (const chip of ordered) {
             const height = chip.id === options.selectedId ? 96 : chip.height;
-            const rect = labelRect(chip.x, chip.y, chip.width, height, chip.measured ? options.inset : [-5, 0]);
-            if (options.cull && chip.id !== priorityId && (rect.right < 0 || rect.left > options.width || rect.bottom < 0 || rect.top > options.height
-                || occupied.some(other => labelsCollide(rect, other)))) continue;
-            // A folder name may not sit under any part of a chip: its whole box counts.
-            visible.add(chip.id); occupied.push(rect); boxes.push(labelRect(chip.x, chip.y, chip.width, height, [0, 0]));
+            // The hovered chip stays where it rests; the selected one comes down to its part.
+            const lift = chip.id === options.selectedId ? 0 : resting?.lifts.get(chip.id) ?? 0;
+            if (options.cull && chip.id !== priorityId && !fits(rectOf(chip, height, lift))) crowded.push(chip);
+            else claim(chip, height, lift, lift > 0 && Boolean(resting?.leaders.has(chip.id)));
         }
-        return { visible, boxes };
+        for (const chip of crowded) {
+            for (let step = 1; step <= (options.liftSteps ?? 0); step++) {
+                const rise = step * (chip.height + LIFT_GAP);
+                if (!fits(rectOf(chip, chip.height, rise))) continue;
+                const kind = leaderKind(chip.x, chip.y - rise + chip.height / 2, chip.y + chip.height / 2, boxes);
+                if (kind) { claim(chip, chip.height, rise, kind === 'clear'); break; }
+            }
+        }
+        return { visible, lifts, leaders, boxes };
     };
-    const chipsShown = place(options.priorityId);
-    const resting = options.priorityId === options.selectedId ? chipsShown : place(options.selectedId);
-    return { visible: chipsShown.visible, folders: placeSecondaryLabels(folders, resting.boxes, options.width, options.height) };
+    const resting = place(options.selectedId);
+    const shown = options.priorityId === options.selectedId ? resting : place(options.priorityId, resting);
+    return { visible: shown.visible, lifts: shown.lifts, leaders: shown.leaders, folders: placeSecondaryLabels(folders, resting.boxes, options.width, options.height) };
 }
 
 /**

@@ -86,3 +86,17 @@
 
 /* Link-count badge on a part connected to the selection ("×2,851"): how many relationships tie it to the selected part. */
 .architecture-node-title .architecture-node-links { display:inline-block; flex-shrink:0; margin:0; padding:1px 5px; border-radius:4px; background:#1d3a32; color:#85f0c3; font:10px/1.35 var(--atlas-mono, monospace); font-variant-numeric:tabular-nums; }
+
+/* A chip raised above a crowded spot (Hotspots) with nothing between it and its part:
+   a thin leader line runs from it down to the part. */
+.architecture-node-label.has-leader { position: relative; }
+.architecture-node-label.has-leader::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: 1px;
+    height: var(--label-leader);
+    background: var(--arch-label-border);
+    pointer-events: none;
+}
