@@ -110,3 +110,14 @@ export function journeyChipForm(centres: readonly { x: number; y: number }[], fu
     const rects = centres.map(({ x, y }) => labelRect(x, y, full.width + gap, full.height + gap, [0, 0]));
     return rects.some((rect, index) => rects.slice(index + 1).some(other => labelsCollide(rect, other))) ? 'compact' : 'full';
 }
+
+/**
+ * Splits a name for a chip that may be too narrow for it: the start can shrink to "…",
+ * the last few characters always stay. Too narrow a chip then shows
+ * "kt_repair_bodyle…_methods" instead of "kt_repair_bodyle…": both ends stay readable,
+ * and the end of a name tells as much as its start ("_type", "_decl", ".c"). CSS does the
+ * shrinking (architecture-scene.css), so the cut always fits the chip's real width.
+ */
+export function nameParts(name: string, end = 8): [start: string, end: string] {
+    return name.length > end + 4 ? [name.slice(0, -end), name.slice(-end)] : [name, ''];
+}

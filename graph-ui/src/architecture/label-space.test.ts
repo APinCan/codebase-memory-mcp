@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { journeyChipForm, labelEdges, labelInset, labelRect, labelsCollide, placeSceneLabels, placeSecondaryLabels, spotRect, type LabelBox, type SceneChip, type SecondaryLabel } from './label-space';
+import { journeyChipForm, labelEdges, nameParts, labelInset, labelRect, labelsCollide, placeSceneLabels, placeSecondaryLabels, spotRect, type LabelBox, type SceneChip, type SecondaryLabel } from './label-space';
 
 // The compact Overview and Endpoints label: padding 5px 7px and a 1px border (spatial-architecture.css).
 const compact: LabelBox = { width: 100, height: 24, edgeX: 8, edgeY: 6 };
 const style = (values: Record<string, string>) => ({ getPropertyValue: (name: string) => values[name] ?? '' });
 
 describe('label space', () => {
+    it('keeps the last characters of a long name apart, so a narrow chip cuts it in the middle', () => {
+        expect(nameParts('kt_repair_bodyless_interface_methods')).toEqual(['kt_repair_bodyless_interface', '_methods']);
+        expect(nameParts('embedded_assets_generated.c')).toEqual(['embedded_assets_gen', 'erated.c']);
+        // A short name stays in one piece.
+        expect(nameParts('foundation')).toEqual(['foundation', '']);
+    });
     it('reads padding plus border on the thinner side of each axis', () => {
         expect(labelEdges(style({ 'padding-left': '7px', 'padding-right': '9px', 'border-left-width': '1px', 'border-right-width': '1px',
             'padding-top': '5px', 'padding-bottom': '5px', 'border-top-width': '1px', 'border-bottom-width': '0px' }))).toEqual([8, 5]);

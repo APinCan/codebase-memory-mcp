@@ -29,6 +29,10 @@
 .spatial-map .architecture-scene-guide { display:none; }
 .spatial-map .architecture-node-label:not(.is-selected) { padding:5px 7px; min-width:0; max-width:112px; background:var(--arch-label); }
 .spatial-map .architecture-node-label:not(.is-selected) strong { font-size:10px; }
+/* Hotspot chips name functions, which run longer than folder names. */
+.spatial-map .architecture-scene[data-view="hotspots"] .architecture-node-label:not(.is-selected) { max-width:150px; }
+/* How many names the map hid to keep its labels apart, and how to read them. */
+.spatial-hidden-names { color:var(--arch-label-text); }
 .architecture-hotspot-mark { color:#edb780; }
 .spatial-hotspot-key { color:#d5b38d; }
 .spatial-gravity-toggle input { accent-color:#dbac7b; }

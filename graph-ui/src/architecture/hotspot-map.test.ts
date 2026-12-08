@@ -56,6 +56,8 @@ describe('hotspot overlays and gravity', () => {
         expect(model.nodes.find(node => node.graphNode?.id === 1)?.graphNode).toBe(graph.nodes[0]);
         const outside = model.nodes.find(node => node.filePath === 'unloaded/source.ts')!;
         expect(outside.graphNode).toBeUndefined();
+        // Named by its file on the map; the label keeps the whole path for the tooltip and the inspector.
+        expect([outside.shortLabel, outside.label]).toEqual(['source.ts', 'unloaded/source.ts']);
         expect(outside.members).toEqual([]);
         expect(model.edges).toHaveLength(1);
         expect(model.edges[0].evidence[0].id).toBe(5);

@@ -7,7 +7,7 @@ import type { SemanticEdge, SemanticGraph, SemanticNode, SemanticPlatform } from
 import { floorRange, FLOOR_HEIGHT, languageColor, measureSourceNode, scopeBricks, sourceLanguage, sourceNodeSizePercent, type SourceCatalog, type SourceMeasure } from './source-metrics';
 import { nodeRole, PART_ROLES, type PartRole } from './part-roles';
 import { gravityPercent, gravityStrength, hotspotsForNode, type HotspotCatalog, type HotspotGroup } from './hotspot-map';
-import { labelEdges, labelInset, placeSceneLabels, type LabelBox, type SceneChip, type SecondaryLabel } from './label-space';
+import { labelEdges, labelInset, nameParts, placeSceneLabels, type LabelBox, type SceneChip, type SecondaryLabel } from './label-space';
 import { edgeColor, isDirectedEdge } from '../graph/edge-style';
 import { bundleEdges, bundleWeight, CLEAR_BUNDLES, kindsText, type EdgeBundle } from './edge-bundles';
 import { EdgePulseLayer } from '../graph/EdgePulseLayer';
@@ -34,6 +34,8 @@ export interface ArchitectureSceneProps {
     hotspots?: HotspotCatalog;
     showHotspots?: boolean;
     adaptiveLabels?: boolean;
+    /** Told how many part names are hidden so labels do not overlap (0 when all show). */
+    onHiddenNames?: (count: number) => void;
 }
 
 interface RenderNode extends SemanticNode {
@@ -225,6 +227,8 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
     // Labels name a part relative to the opened area; the tooltip keeps its full path.
     const path = node.kind === 'area' || node.kind === 'file' ? node.filePath ?? node.areaPath : undefined;
     const floors = node.floors ?? 0;
+    // A name too long for its chip is cut in the middle: its start ends in "…", its end stays.
+    const [nameStart, nameEnd] = nameParts(node.shortLabel ?? node.label);
     // Body colour and outline, shared by a whole brick and by each of its floors.
     const body = <>
         <meshStandardMaterial color={fill} roughness={0.85} metalness={0.05}
@@ -274,7 +278,7 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
                 onPointerEnter={() => onHover(node.id)} onPointerLeave={() => onHover()}
                 title={`${node.label}${path && path !== node.label ? `\n${path}` : ''}\n${node.detail}${node.role ? `\n${PART_ROLES[node.role].label}` : ''}${floors ? `\n${floors} ${floors === 1 ? 'floor' : 'floors'}: ${floorRange(floors)}` : ''}${measure ? `\n${lineText}\n${measure.languages.map(language => language.name).join(', ')} (from file types)` : ''}`}>
                 {selected && <span className="architecture-node-kind"><i style={{ background: color }} />{node.kindLabel ?? (node.kind === 'area' ? 'Source area' : node.kind)}{node.role ? ` · ${PART_ROLES[node.role].label}` : ''}</span>}
-                <span className="architecture-node-title"><strong>{node.hotspot && <span className="architecture-hotspot-mark" title={`${node.hotspot.findings.length} ranked hotspots; strongest measured fan-in ${node.hotspot.maxFanIn ?? 'unavailable'}${node.gravityPercent === undefined ? '' : `; gravity ${Number(node.gravityPercent.toFixed(1))}%`}`}>◉ </span>}{node.shortLabel ?? node.label}</strong>{linkCount !== undefined && <small className="architecture-node-links" title={`${linkCount.toLocaleString()} indexed relationships with the selected part (both directions)`}>×{linkCount.toLocaleString()}</small>}{!measure && node.gravityPercent !== undefined && <small className="architecture-node-size" title="Gravity relative to strongest hotspot">{node.gravityPercent > 0 && node.gravityPercent < 0.1 ? '<0.1' : Number(node.gravityPercent.toFixed(1))}%</small>}</span>
+                <span className="architecture-node-title"><strong>{node.hotspot && <span className="architecture-hotspot-mark" title={`${node.hotspot.findings.length} ranked hotspots; strongest measured fan-in ${node.hotspot.maxFanIn ?? 'unavailable'}${node.gravityPercent === undefined ? '' : `; gravity ${Number(node.gravityPercent.toFixed(1))}%`}`}>◉ </span>}<span className="architecture-node-name-start">{nameStart}</span>{nameEnd && <span>{nameEnd}</span>}</strong>{linkCount !== undefined && <small className="architecture-node-links" title={`${linkCount.toLocaleString()} indexed relationships with the selected part (both directions)`}>×{linkCount.toLocaleString()}</small>}{!measure && node.gravityPercent !== undefined && <small className="architecture-node-size" title="Gravity relative to strongest hotspot">{node.gravityPercent > 0 && node.gravityPercent < 0.1 ? '<0.1' : Number(node.gravityPercent.toFixed(1))}%</small>}</span>
                 {selected && measure && <span className="architecture-node-metric"><i style={{ background: color }} />{measure.lines === undefined
                     // No line count: say why in words instead of showing "? lines".
                     ? node.notLoaded ? 'lines not loaded' : 'lines unknown'
@@ -332,9 +336,13 @@ function SceneLabels({ model, priorityId, selectedId, preferredIds, cull, onVisi
         }
         // A measured label may overlap a neighbour by its padding, never by its text.
         const inset = labelInset(boxes.current.values());
-        // Neighbours of the selection first (so you can read what it connects to), then hotspot wells, then larger parts.
+        // Neighbours of the selection first (so you can read what it connects to), then hotspot wells,
+        // then larger parts: by lines of code where measured (the floors you see), else by indexed nodes.
+        // When names do not all fit, the smallest parts lose theirs first.
         const preferred = (node: RenderNode) => Number(preferredIds?.has(node.id) ?? false);
-        const chips: SceneChip[] = [...model.nodes].sort((a, b) => preferred(b) - preferred(a) || (b.gravity ?? 0) - (a.gravity ?? 0) || b.count - a.count).map(node => {
+        const lines = (node: RenderNode) => node.measure?.lines ?? 0;
+        const chips: SceneChip[] = [...model.nodes].sort((a, b) => preferred(b) - preferred(a) || (b.gravity ?? 0) - (a.gravity ?? 0)
+            || lines(b) - lines(a) || b.count - a.count).map(node => {
             const point = new Vector3(...node.position).add(new Vector3(0, labelAnchorY(node), 0)).project(camera);
             const box = boxes.current.get(node.id);
             const height = box?.height ?? 38;
@@ -417,7 +425,7 @@ function FitArchitecture({ model, planar, resetKey, controls, active }: {
     return null;
 }
 
-export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeId, onSelect, onSelectEdge, onOpen, onClearSelection, active = true, planar = false, resetKey = 0, catalog, heightMetric = 'uniform', colorMetric = 'kind', hotspots, showHotspots = true, adaptiveLabels = false, bundled = false }: ArchitectureSceneProps) {
+export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeId, onSelect, onSelectEdge, onOpen, onClearSelection, active = true, planar = false, resetKey = 0, catalog, heightMetric = 'uniform', colorMetric = 'kind', hotspots, showHotspots = true, adaptiveLabels = false, bundled = false, onHiddenNames }: ArchitectureSceneProps) {
     const model: RenderGraph = useMemo(() => {
         const measures = new Map(graphModel.nodes.map(node => [node.id, catalog ? measureSourceNode(node, catalog) : undefined]));
         const bricks = catalog && heightMetric === 'lines' ? scopeBricks(graphModel.nodes, node => measures.get(node.id)?.lines) : undefined;
@@ -437,6 +445,9 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
     const [hoveredId, setHoveredId] = useState<string>();
     const [hoveredEdgeId, setHoveredEdgeId] = useState<string>();
     const [visibleHotspotLabels, setVisibleHotspotLabels] = useState<Set<string>>();
+    const culling = adaptiveLabels || model.view === 'hotspots';
+    const hiddenNames = culling && visibleHotspotLabels ? model.nodes.filter(node => !visibleHotspotLabels.has(node.id)).length : 0;
+    useEffect(() => { onHiddenNames?.(hiddenNames); }, [hiddenNames, onHiddenNames]);
     const [folderSpotsShown, setFolderSpotsShown] = useState<Map<string, number>>();
     const background = useGraphBackgroundReset(() => { setHoveredId(undefined); setHoveredEdgeId(undefined); onClearSelection?.(); });
     const controls = useRef<OrbitControlsImpl | null>(null);
@@ -519,7 +530,7 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
         }), [bundled, bundles, bundleGeometry, bundleColor, model.edges, edgeGeometry, focusEdgeId, focusId, related, selectedEdgeId]);
     const floorY = Math.min(0, ...model.nodes.map(node => node.position[1])) - 0.14;
     const extent = Math.max(120, ...model.nodes.map(node => Math.max(Math.abs(node.position[0]), Math.abs(node.position[2])) * 2 + 40));
-    return <div className="architecture-scene" data-testid="architecture-scene" data-projection={planar ? 'plan' : '3d'}
+    return <div className="architecture-scene" data-testid="architecture-scene" data-projection={planar ? 'plan' : '3d'} data-view={model.view}
         style={{ cursor: hoveredId || hoveredEdgeId ? 'pointer' : 'grab' }}>
         <Canvas {...background} frameloop={active ? 'demand' : 'never'} dpr={[1, 1.5]}
             gl={{ antialias: true, alpha: false, powerPreference: 'low-power' }}
@@ -560,7 +571,7 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
                 touches={{ ONE: planar ? TOUCH.PAN : TOUCH.ROTATE, TWO: TOUCH.DOLLY_PAN }}
                 minZoom={0.15} maxZoom={60} rotateSpeed={0.5} zoomSpeed={0.8} maxPolarAngle={SCENE_MAX_TILT} zoomToCursor />
             <FitArchitecture model={model} planar={planar} resetKey={resetKey} controls={controls} active={active} />
-            <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} preferredIds={related} cull={adaptiveLabels || model.view === 'hotspots'} onVisible={setVisibleHotspotLabels} onFolders={setFolderSpotsShown} />
+            <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} preferredIds={related} cull={culling} onVisible={setVisibleHotspotLabels} onFolders={setFolderSpotsShown} />
         </Canvas>
         <div className="architecture-scene-guide" aria-hidden="true"><span>{planar ? 'PLAN' : '3D MAP'}</span>{planar ? 'Drag to pan · Scroll to zoom' : 'Drag to orbit · Right-drag to pan · Scroll to zoom'}</div>
     </div>;

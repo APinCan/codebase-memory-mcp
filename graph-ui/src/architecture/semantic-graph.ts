@@ -287,6 +287,10 @@ export function layoutFolderHierarchy(nodes: SemanticNode[], base = ''): Semanti
                 owner = folder;
             });
         }
+        // On a folder's platform an area is named from that folder on: "src/foundation" on the "src"
+        // platform reads "foundation", as files inside an opened area are named without its path.
+        // The shorter chips leave fewer names hidden; the tooltip and the panels keep the whole path.
+        if (node.kind === 'area' && node.label === node.areaPath && owner.path && path?.startsWith(`${owner.path}/`)) node.shortLabel = path.slice(owner.path.length + 1);
         owner.children.push({ key: `node:${node.id}`, path: path ?? '', level: owner.level, node, children: [], width: 24, depth: 24, x: 0, z: 0 });
     }
     const sortChildren = (box: HierarchyBox) => {

@@ -147,6 +147,8 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const { brickHeight: heightMetric, brickColor: colorMetric, fileVisibility, hotspotGravity: showHotspots } = preferences;
     const [inventoryLimit, setInventoryLimit] = useState(24);
     const [resetKey, setResetKey] = useState(0);
+    // Part names the scene hides so its labels do not overlap; the caption says how to read them.
+    const [hiddenNames, setHiddenNames] = useState(0);
     const [selection, setSelection] = useState<{ scope: string; node?: string; edge?: string }>();
     const [routeReading, setRouteReading] = useState<{ key: string; base?: string; snapshot?: RouteGraphSnapshot; error?: string; refreshing?: boolean }>();
     const [routeRevision, setRouteRevision] = useState(0);
@@ -342,9 +344,9 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                 <SceneBoundary key={project}>
                 {model.nodes.length ? <ArchitectureScene model={model} selectedId={selectedNode?.id} selectedEdgeId={selectedEdge?.id} onSelect={selectNode}
                     onSelectEdge={pickEdge} onOpen={id => { const node = nodesById.get(id); if (node?.routePrefix) onFilter?.(node.routePrefix); else if (node && (node.kind === 'area' || node.kind === 'file')) openGroup(node); }} onClearSelection={clearScope} active={active} planar={planar} resetKey={resetKey} catalog={catalog} heightMetric={heightMetric} colorMetric={colorMetric} hotspots={hotspotCatalog} showHotspots={showHotspots}
-                    adaptiveLabels={view === 'overview' || view === 'dependencies' || view === 'routes'} bundled={bundled} />
+                    adaptiveLabels={view === 'overview' || view === 'dependencies' || view === 'routes'} bundled={bundled} onHiddenNames={setHiddenNames} />
                     : <div className="spatial-unavailable">{filter ? 'No matching graph evidence. Try a broader filter.' : view === 'hotspots' ? 'No ranked hotspot measurements are available in this snapshot.' : view === 'entryPoints' ? 'No indexed entry points in this snapshot.' : view === 'routes' ? 'No endpoint evidence is available in this snapshot.' : filePath ? 'No indexed symbols in this file. Use “Read this file” to inspect its source.' : 'No source nodes are available in this repository snapshot.'}</div>}
-            </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span><span>Drag to orbit · scroll to zoom · select to inspect</span></div></div>
+            </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span>{model.nodes.length > 0 && hiddenNames > 0 && <span className="spatial-hidden-names">{hiddenNames} {hiddenNames === 1 ? 'name' : 'names'} hidden so labels do not overlap · point at a part or zoom in to read them</span>}<span>{planar ? 'Drag to pan' : 'Drag to orbit'} · scroll to zoom · select to inspect</span></div></div>
             <aside className="spatial-inspector" aria-label="Architecture inspector">
                 {selectedEdge ? <><span className="spatial-eyebrow">Indexed connection</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
                     <p>{selectedEdge.type} · {selectedEdge.count} retained relationships</p>

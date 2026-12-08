@@ -29,6 +29,10 @@ describe('source folder hierarchy layout', () => {
         const source = full.platforms!.find(platform => platform.path === 'src')!;
         full.nodes.filter(item => item.areaPath?.startsWith('src/')).forEach(item => expect(containsNode(source, item)).toBe(true));
         expect(full.nodes.find(item => item.areaPath === '(root)')?.position[1]).toBeCloseTo(0.08);
+        // On the "src" platform an area is named from there on; its label keeps the whole path.
+        expect(full.nodes.filter(item => item.areaPath?.startsWith('src/')).map(item => [item.label, item.shortLabel]))
+            .toEqual([['src/api', 'api'], ['src/service', 'service'], ['src/store', 'store']]);
+        expect(full.nodes.find(item => item.areaPath === '(root)')?.shortLabel).toBeUndefined();
         const filtered = buildSemanticGraph(input, { view: 'dependencies', filter: 'src/store' });
         expect(filtered.platforms?.map(platform => platform.path)).toEqual(['src']);
         filtered.nodes.forEach(item => expect(item.position).toEqual(full.nodes.find(original => original.id === item.id)!.position));

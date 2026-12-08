@@ -42,6 +42,11 @@
 .architecture-node-label strong { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.35; letter-spacing: 0; }
 .architecture-node-title { display:flex; align-items:center; gap:7px; min-width:0; }
 .architecture-node-title strong { min-width:0; }
+/* A name too long for its chip is cut in the middle: the start shrinks to "…", the hotspot mark and the
+   name's last characters keep their width (nameParts in label-space.ts). "pre" keeps the space after "◉". */
+.architecture-node-title strong { display:flex; }
+.architecture-node-title strong > span { flex-shrink:0; white-space:pre; }
+.architecture-node-title strong > .architecture-node-name-start { flex-shrink:1; min-width:1.5em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .architecture-node-size { flex-shrink:0; color:var(--arch-label-muted); font:9px/1.35 var(--atlas-mono, monospace); font-variant-numeric:tabular-nums; }
 .architecture-node-kind { display: flex; gap: 5px; align-items: center; font-size: 9px; line-height: 1.1; color: var(--arch-label-muted); text-transform: uppercase; letter-spacing: 0.09em; }
 .architecture-node-kind i { display: inline-block; width: 5px; height: 5px; border-radius: 50%; }

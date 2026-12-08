@@ -107,7 +107,11 @@ export function buildHotspotGraph(graph: GraphData, catalog: HotspotCatalog, fil
         const exact = candidates.filter(node => (!finding.filePath || node.file_path === finding.filePath) && ['Function', 'Method'].includes(node.label));
         const symbol = exact.length === 1 ? exact[0] : undefined;
         const id = symbol ? `hotspot:${symbol.id}` : `hotspot-file:${finding.filePath ?? identity(finding)}`;
+        // A file finding is named by its file alone ("pass_parallel.c"): the platforms under it
+        // already name its folders, and the full path cut to "src/pipeline/pa…". The tooltip keeps the path.
+        const fileName = !symbol && finding.filePath ? finding.filePath.split('/').at(-1) : undefined;
         const projected: SemanticNode = { id, kind: symbol || !finding.filePath ? 'symbol' : 'file', label: symbol?.name ?? finding.filePath ?? finding.name,
+            ...(fileName ? { shortLabel: fileName } : {}),
             detail: symbol ? hotspotSignals(finding).join(' · ') : 'Ranked hotspot; symbol identity is outside the loaded graph',
             position: [0, 0, 0], count: 1, graphNode: symbol, filePath: finding.filePath, line: finding.line,
             areaPath: finding.filePath ? areaOf(finding.filePath) : undefined, members: symbol ? [symbol] : [] };
