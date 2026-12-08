@@ -191,9 +191,9 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const routesChecking = view === 'routes' && !routeSnapshot && !(routeReading?.key === routeKey && routeReading.error);
     const knownFiles = useMemo(() => [...new Set([...overview.files, ...[...(coverage?.records.values() ?? [])].filter(record => record.kind === 'file').map(record => record.path)])], [overview.files, coverage]);
     const catalog = useMemo(() => collectSourceMetrics(graph, knownFiles), [graph, knownFiles]);
-    const libraryHotspots = useMemo(() => overview.hotspots.filter(finding => isLibraryFunction(finding.name, finding.filePath)).length, [overview.hotspots]);
+    const libraryHotspots = useMemo(() => overview.hotspots.filter(finding => isLibraryFunction(finding.name, finding.filePath, finding.label)).length, [overview.hotspots]);
     const hotspotCatalog = useMemo(() => collectHotspots(includeLibrary ? overview.hotspots
-        : overview.hotspots.filter(finding => !isLibraryFunction(finding.name, finding.filePath)), graph), [overview.hotspots, graph, includeLibrary]);
+        : overview.hotspots.filter(finding => !isLibraryFunction(finding.name, finding.filePath, finding.label)), graph), [overview.hotspots, graph, includeLibrary]);
     const visibleFiles = useMemo(() => fileVisibility === 'all' || !['overview', 'dependencies'].includes(view) ? undefined : new Set([...catalog.files.values()]
         .filter(file => fileVisibility === 'connected' ? file.connection === 'connected' : file.connection !== 'connected').map(file => file.path)), [catalog, fileVisibility, view]);
     const inventoryFiles = useMemo(() => [...catalog.files.values()].filter(file => !visibleFiles || visibleFiles.has(file.path))

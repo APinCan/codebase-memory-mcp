@@ -203,7 +203,7 @@ export function behaviorJourney(data: SystemProjection, options: BehaviorJourney
         .sort((a, b) => compareText(a.file_path ?? '', b.file_path ?? '') || compareText(a.name, b.name) || a.id - b.id);
     // Library functions (len, print) are left out unless asked for, so the first page shows the project's own calls.
     // They are not counted as callees, as omitted nodes or as omitted edges: leaving them out is a choice, not a limit.
-    const library = (symbol: SystemSymbol) => !options.includeLibrary && isLibraryFunction(symbol.name, symbol.file_path);
+    const library = (symbol: SystemSymbol) => !options.includeLibrary && isLibraryFunction(symbol.name, symbol.file_path, symbol.label);
     const callees = allCallees.filter(symbol => !library(symbol));
     result.counts.hiddenLibraryCalls = allCallees.length - callees.length;
     result.counts.directChoices = callees.length;

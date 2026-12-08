@@ -1238,6 +1238,7 @@ export class CbmRpcProvider implements IntelligenceProvider {
                     name: row[COLUMNS.hotspots[0]] ?? '',
                     qualifiedName,
                     filePath: row[COLUMNS.hotspots[2]] || undefined,
+                    label,
                     line: toOptionalNumber(row[COLUMNS.hotspots[3]]),
                     complexity: toOptionalNumber(row[COLUMNS.hotspots[4]]),
                     cognitive: toOptionalNumber(row[COLUMNS.hotspots[5]]),
@@ -1646,6 +1647,7 @@ export class CbmRpcProvider implements IntelligenceProvider {
                         name: row[COLUMNS.hotspots[0]] ?? '',
                         qualifiedName,
                         filePath: row[COLUMNS.hotspots[2]] || undefined,
+                        label,
                         line: toOptionalNumber(row[COLUMNS.hotspots[3]]),
                         complexity: toOptionalNumber(row[COLUMNS.hotspots[4]]),
                         cognitive: toOptionalNumber(row[COLUMNS.hotspots[5]]),
@@ -2168,7 +2170,7 @@ export function withinProjectLimit(ranked: ArchitectureHotspot[], limit: number)
     for (const hotspot of ranked) {
         if (own === limit) break;
         kept.push(hotspot);
-        if (!isLibraryFunction(hotspot.name, hotspot.filePath)) own++;
+        if (!isLibraryFunction(hotspot.name, hotspot.filePath, hotspot.label)) own++;
     }
     return kept;
 }

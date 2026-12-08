@@ -14,3 +14,24 @@ it('round 2, item 6: names the standard library by the indexer\'s made-up files 
     expect(isLibraryFunction('free', 'scripts/pool.py')).toBe(false);
     expect(isLibraryFunction('strcmp')).toBe(false);
 });
+
+it('round 2, item 6: knows the whole C standard library and POSIX, not only the common string calls', () => {
+    // <math.h> with its float and long double forms, sockets, threads and the glibc ...64 forms.
+    for (const name of ['sqrt', 'sqrtf', 'powl', 'connect', 'getaddrinfo', 'thrd_create', 'pthread_rwlock_rdlock', 'fopen64', 'wcslen', '_wfopen']) {
+        expect(isLibraryFunction(name, 'src/platform.c'), name).toBe(true);
+    }
+    // Names projects give their own helpers stay theirs: they are left out of the list on purpose.
+    // Also a project's own "pthread_..." function: only the names pthread.h declares are the library.
+    for (const name of ['basename', 'dirname', 'index', 'warn', 'path_join', 'pthread_worker']) {
+        expect(isLibraryFunction(name, 'src/util.c'), name).toBe(false);
+    }
+});
+
+it('round 2, item 6: a C++ method with a library name belongs to the project', () => {
+    // File::open or Socket::connect: the index labels them "Method", a C function "Function".
+    expect(isLibraryFunction('connect', 'src/net/socket.cpp', 'Method')).toBe(false);
+    expect(isLibraryFunction('open', 'src/io/file.hpp', 'Method')).toBe(false);
+    expect(isLibraryFunction('connect', 'src/net/socket.c', 'Function')).toBe(true);
+    // Made-up built-in files stay the library whatever the label: Python's list.append is a Method.
+    expect(isLibraryFunction('append', '<python-builtins>', 'Method')).toBe(true);
+});

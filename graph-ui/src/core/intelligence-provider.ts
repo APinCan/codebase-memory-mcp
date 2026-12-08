@@ -244,6 +244,8 @@ export interface ArchitectureHotspot {
     name: string;
     qualifiedName?: string;
     filePath?: string;
+    /** The index label, "Function" or "Method", when the provider read it. */
+    label?: string;
     /** 1-based declaration line, when known. */
     line?: number;
     /** How many other symbols reach this one, when the provider counted. */
