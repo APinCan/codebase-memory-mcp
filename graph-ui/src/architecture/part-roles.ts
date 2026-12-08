@@ -64,6 +64,10 @@ function isTestPath(path: string): boolean {
 
 /** The role of a folder or file brick on the map; other parts (symbols, routes) have none. */
 export function nodeRole(node: SemanticNode, catalog?: SourceCatalog): PartRole | undefined {
+    // A caller or callee box beside a hotspot (hotspot-calls.ts) takes the colour of its busiest file;
+    // the box that gathers several quieter areas has no single role.
+    const busiest = node.calls?.area ? node.calls.files[0]?.file : undefined;
+    if (busiest) return partRole(busiest, sourceLanguage(busiest));
     const path = node.kind === 'area' ? node.areaPath : node.kind === 'file' ? node.filePath : undefined;
     if (!path) return undefined;
     // A folder whose name says nothing (pkg/) but whose files mostly package the product for installers.

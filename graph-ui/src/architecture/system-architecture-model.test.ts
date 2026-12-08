@@ -121,6 +121,16 @@ describe('persistent system overview', () => {
         expect(children.find(node => node.id === expanded.focusId)?.component?.id).toBe('member-19');
         expect(children.find(node => node.kind === 'remainder')?.componentIds).toHaveLength(9);
     });
+    it('shows the largest components of an opened group before the remainder, not the first ones by id', () => {
+        const data = overviewProjection(['a', 'b'], [dependency('a', 'b')]);
+        // member-00 is the smallest, member-19 the largest.
+        const members = Array.from({ length: 20 }, (_, index) => ({ ...component(`member-${index.toString().padStart(2, '0')}`), group_id: 'a', member_count: index + 1 }));
+        data.overview!.components = [...members, data.overview!.components[1]];
+        data.overview!.groups[0] = { ...data.overview!.groups[0], component_count: members.length, component_ids: members.map(item => item.id) };
+        const tiles = systemOverviewGraph(data, { expandedGroupIds: ['a'] }).nodes.filter(node => node.parentId === 'a' && node.kind === 'component');
+        expect(tiles.map(node => node.component?.id)).toEqual(['member-19', 'member-18', 'member-17', 'member-16', 'member-15', 'member-14',
+            'member-13', 'member-12', 'member-11', 'member-10', 'member-09']);
+    });
     it('does not derive a visible cycle through hidden test groups or excluded relationship types', () => {
         const data = overviewProjection(['a', 'test'], [dependency('a', 'test'), dependency('test', 'a', 'IMPORTS')]);
         data.overview!.groups[1].role = 'test';

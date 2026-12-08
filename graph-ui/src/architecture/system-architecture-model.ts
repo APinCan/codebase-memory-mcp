@@ -171,7 +171,9 @@ export function systemOverviewGraph(data: SystemProjection, options: SystemOverv
         groupNodeIds[group.id] = group.id;
         group.component_ids.forEach(id => { componentNodeIds[id] = group.id; });
         if (!isExpanded) continue;
-        const sorted = [...members].sort((a, b) => Number(b.id === options.focusId) - Number(a.id === options.focusId) || a.id.localeCompare(b.id));
+        // The focused component first, then the largest: these are the tiles shown before "N other components".
+        const sorted = [...members].sort((a, b) => Number(b.id === options.focusId) - Number(a.id === options.focusId)
+            || b.member_count - a.member_count || a.id.localeCompare(b.id));
         const shown = sorted.length > 12 ? sorted.slice(0, 11) : sorted, remainder = sorted.slice(shown.length);
         const tiles = [...shown.map(component => ({ component, ids: [component.id], kind: 'component' as const })), ...(remainder.length ? [{
             component: { id: `${group.id}:remaining`, label: `${remainder.length} other components`, basis: 'aggregate_remainder',

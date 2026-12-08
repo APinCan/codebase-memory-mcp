@@ -4,6 +4,7 @@ import { areaLevels, areaOf, areaTrail, MAP_RELATIONS } from './repository-map';
 import type { RouteGraphSnapshot } from './route-graph-source';
 import { countKinds, pairId } from './edge-bundles';
 import { externalParts, type ExternalItem } from './external-links';
+import type { CallArea } from './hotspot-calls';
 
 export type SemanticView = 'overview' | 'dependencies' | 'entryPoints' | 'routes' | 'hotspots';
 export interface SemanticNode {
@@ -29,6 +30,8 @@ export interface SemanticNode {
     external?: boolean;
     /** Kind 'external' only: the names this box stands for, with how many places reach each. */
     items?: ExternalItem[];
+    /** Beside a selected hotspot: the code of one area that calls it, or that it calls (hotspot-calls.ts). */
+    calls?: CallArea;
     /** The first path segment shared by the routes of a route group. */
     routePrefix?: string;
     /** What the chip shows when the full label would read like a neighbour's; the tooltip keeps the full label. */
@@ -62,6 +65,8 @@ export interface SemanticEdge {
     tint?: string;
     /** A line to an External box: the names it reaches, with counts (it has no symbol evidence). */
     items?: ExternalItem[];
+    /** A line between a selected hotspot and the code that calls it or that it calls, counted per file. */
+    calls?: CallArea;
 }
 /** Visual folder context only; these containers are never graph nodes. */
 export interface SemanticPlatform {

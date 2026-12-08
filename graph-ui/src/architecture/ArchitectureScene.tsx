@@ -68,8 +68,13 @@ function dimensions(node: RenderNode): [number, number, number] {
 const LABEL_GAP = 6;
 const labelAnchorY = (node: RenderNode) => dimensions(node)[1] + 0.3;
 const LABEL_STYLE = { transform: `translate3d(-50%, calc(-100% - ${LABEL_GAP}px), 0)` };
-/** How many of its own heights a crowded Hotspots chip may rise before it hides: the free space above a dense cluster. */
+/** How many of its own heights a crowded chip may rise before it hides: the free space above a dense cluster. */
 const LIFT_STEPS = 4;
+/**
+ * Maps whose crowded chips rise instead of hiding: Hotspots, and Overview, where an opened
+ * area packs its files tightly (src/mcp hid 17 of its 40 names). The other maps keep hiding them.
+ */
+const liftsLabels = (view: string) => view === 'hotspots' || view === 'overview' || view === 'dependencies';
 /** A chip raised `lift` pixels above its usual place to clear a crowded spot (label-space.ts placeSceneLabels). */
 const liftedStyle = (lift: number) => ({ transform: `translate3d(-50%, calc(-100% - ${LABEL_GAP + lift}px), 0)` });
 
@@ -150,8 +155,10 @@ function Relationship({ edge, geometry, selected, emphasized, dimmed, showLabel,
             <meshBasicMaterial transparent opacity={0} depthWrite={false} />
         </mesh>
         <mesh raycast={() => null}>
-            {/* Connections of the selected or hovered part are drawn about twice as thick, so they stand out. */}
-            <tubeGeometry args={[curve, 24, selected ? 0.16 : emphasized ? 0.12 : 0.055, 4, false]} />
+            {/* Connections of the selected or hovered part are drawn about twice as thick, so they stand out.
+                The calls of a selected hotspot (hotspot-calls.ts) step up with their number, as Overview's lines do. */}
+            <tubeGeometry args={[curve, 24, edge.calls ? BUNDLE_RADIUS[bundleWeight(edge.count)]! * (selected ? 1.4 : 1.2)
+                : selected ? 0.16 : emphasized ? 0.12 : 0.055, 4, false]} />
             <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
         </mesh>
         {showLabel && !dimmed && <Html position={labelPosition} center zIndexRange={[30, 20]}>
@@ -302,8 +309,9 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
     </group>;
 }
 
-/** Folder names claim space outermost first; the lanes of outside areas and External first of all. */
-const isLane = (platform: SemanticPlatform) => platform.id === 'hierarchy:outside' || platform.id === 'hierarchy:external';
+/** Folder names claim space outermost first; the lanes (Outside, External, and the callers and callees of a hotspot) first of all. */
+const LANES = new Set(['hierarchy:outside', 'hierarchy:external', 'hierarchy:callers', 'hierarchy:callees']);
+const isLane = (platform: SemanticPlatform) => LANES.has(platform.id);
 const folderPriority = (a: SemanticPlatform, b: SemanticPlatform) => Number(isLane(b)) - Number(isLane(a))
     || a.level - b.level || b.width * b.depth - a.width * a.depth || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -597,7 +605,7 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
                 minZoom={0.15} maxZoom={60} rotateSpeed={0.5} zoomSpeed={0.8} maxPolarAngle={SCENE_MAX_TILT} zoomToCursor />
             <FitArchitecture model={model} planar={planar} resetKey={resetKey} controls={controls} active={active} />
             <SceneLabels model={model} priorityId={selectedId ?? hoveredId} selectedId={selectedId} preferredIds={related} cull={culling}
-                lift={model.view === 'hotspots'} onVisible={showLabels} onFolders={setFolderSpotsShown} />
+                lift={liftsLabels(model.view)} onVisible={showLabels} onFolders={setFolderSpotsShown} />
         </Canvas>
         <div className="architecture-scene-guide" aria-hidden="true"><span>{planar ? 'PLAN' : '3D MAP'}</span>{planar ? 'Drag to pan · Scroll to zoom' : 'Drag to orbit · Right-drag to pan · Scroll to zoom'}</div>
     </div>;

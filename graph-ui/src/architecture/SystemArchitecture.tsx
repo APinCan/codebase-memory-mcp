@@ -313,6 +313,15 @@ export default function SystemArchitecture({ project, generation, view, filter, 
     const toggled = (id: string) => expandedGroups.includes(id) ? expandedGroups.filter(value => value !== id) : [...expandedGroups, id];
     function focus(id: string, expanded = expandedGroups) { changePlace({ focus: { id, label: labelOf(id) }, expanded }); }
     function toggleGroup(id: string) { changePlace({ expanded: toggled(id) }); }
+    /**
+     * Expanding a group also brings it into view: from the whole system its components are too
+     * small to carry names, so they showed nothing new. Collapsing, or expanding the group in
+     * view, leaves the camera where it is.
+     */
+    function expandOrCollapse(id: string) {
+        if (expandedGroups.includes(id) || focusId === id) toggleGroup(id);
+        else focus(id, toggled(id));
+    }
     const selectedGroup = node?.group;
     const corridorWitnesses: SystemWitness[] = view === 'behavior' ? (edge?.behaviorEdges ?? []).flatMap(evidence => {
         const source = queryData?.behavior?.nodes.find(symbol => symbol.id === evidence.source_id);
@@ -361,8 +370,8 @@ export default function SystemArchitecture({ project, generation, view, filter, 
     if (behaviorPage) return behaviorPage;
     return <section className="system-architecture" data-testid="system-architecture" aria-label={view === 'structure' ? 'System structure' : 'Behavior'} aria-busy={active && pending}>
         {/* The same heading line as every Architecture tab: title, a one-line hint, then Refresh, 3D, Plan and Fit map. */}
-        <ArchitectureHeading title={view === 'structure' ? 'How the parts connect' : 'A path through the system'}
-            note={view === 'structure' ? 'Inspect the parts and the code that connects them.' : 'Follow a question through the same system map.'}
+        <ArchitectureHeading title={view === 'structure' ? 'Components that work together' : 'A path through the system'}
+            note={view === 'structure' ? 'Code grouped by which parts call each other, inferred from the index. Open a folder group to see its components; Overview shows the folders themselves.' : 'Follow a question through the same system map.'}
             planar={planar} onPlanar={value => changePlace({ structurePlanar: value })} onFit={() => setResetKey(value => value + 1)}
             refresh={<RefreshControl labels={text.refreshFeedback.structure} feedback={refresh.feedback}
                 onRefresh={() => { refreshAnalysis(); setResetKey(value => value + 1); }} />} />
@@ -425,7 +434,7 @@ export default function SystemArchitecture({ project, generation, view, filter, 
                             {path && <p className="system-small">{handoffs(path.nodes)} component handoffs. This is a connected static witness; execution conditions are not established.</p>}</>
                             : selectedComponent ? <><span className="system-eyebrow">{componentBasis(selectedComponent.basis)}</span><h3>{selectedComponent.label}</h3>
                                 {selectedComponent.role === 'test' && <span className="system-test-badge" title={selectedComponent.role_basis}>Test code</span>}
-                                <div className="system-selection-actions">{selectedGroup && <button onClick={() => toggleGroup(selectedGroup.id)}>{expandedGroups.includes(selectedGroup.id) ? 'Collapse group' : 'Expand group'}</button>}
+                                <div className="system-selection-actions">{selectedGroup && <button onClick={() => expandOrCollapse(selectedGroup.id)}>{expandedGroups.includes(selectedGroup.id) ? 'Collapse group' : 'Expand group'}</button>}
                                     <button onClick={() => focus(selectedComponent.id)}>Focus here</button></div>
                                 {showConnectionLoad && node && <p className="system-small">{loads.get(node.id)?.links ?? 0} visible links · {loads.get(node.id)?.neighbors ?? 0} connected items in this view.</p>}
                                 {selectedGroup && <p className="system-small">{selectedGroup.component_count} code groups share this boundary. Grouping follows source organization; functional responsibilities are not inferred from its name.</p>}

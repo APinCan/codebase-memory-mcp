@@ -4,12 +4,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import SpatialArchitecture from './SpatialArchitecture';
 import { loadRouteGraph } from './route-graph-source';
+import { loadHotspotCalls } from './hotspot-calls';
 import type { ArchitectureSceneProps } from './ArchitectureScene';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
 
 vi.mock('./ArchitectureScene', () => ({ ArchitectureScene: (props: ArchitectureSceneProps) => <div data-testid="scene" data-active={String(props.active)} data-edges={props.model.edges.length}>{props.model.nodes.map(node => <button key={node.id} data-node={node.id} onClick={() => props.onSelect(node.id)}>{node.label}</button>)}<button aria-label="Empty background" onClick={props.onClearSelection} /></div> }));
 vi.mock('./route-graph-source', () => ({ loadRouteGraph: vi.fn(async () => ({ relationships: [], truncated: false, warnings: [] })) }));
+// The calls of a selected hotspot come from the server; the drawing of them is the real code.
+vi.mock('./hotspot-calls', async importOriginal => ({ ...await importOriginal<typeof import('./hotspot-calls')>(),
+    loadHotspotCalls: vi.fn(async () => ({ callers: [], callees: [] })) }));
 
 const node: GraphNode = { id: 1, label: 'Function', name: 'start', qualified_name: 'sample.start', file_path: 'src/api/main.ts', start_line: 12, end_line: 30, status: 'entry', x: 0, y: 0, z: 0, size: 1, color: '' };
 const graph: GraphData = { nodes: [node], edges: [], total_nodes: 1 };
@@ -249,6 +253,36 @@ it('remaining improvement 6: hides generated code from the hotspots until its ow
     expect(label('Include library functions')).toBeUndefined();
     await act(async () => label('Include generated code')!.querySelector('input')!.click());
     expect(scene()).toContain('ts_lex');
+});
+
+/* C6: a hotspot with 854 callers said "no connections", because none of them was a drawn hotspot. */
+it('draws the callers and callees of a selected hotspot from the whole index, and keeps them while one is inspected', async () => {
+    const onNavigate = vi.fn();
+    vi.mocked(loadHotspotCalls).mockResolvedValueOnce({ callers: [{ file: 'tests/test_main.c', count: 40 }, { file: 'tests/test_more.c', count: 2 }],
+        callees: [{ file: 'src/store/save.ts', count: 3 }] });
+    const data = { ...overview, hotspots: [{ name: 'start', qualifiedName: node.qualified_name, filePath: node.file_path, fanIn: 42 }] };
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={graph} overview={data} view="hotspots" filter="" active onNavigate={onNavigate} onView={vi.fn()} />));
+    const scene = () => host.querySelector('[data-testid="scene"]')!;
+    expect(scene().getAttribute('data-edges')).toBe('0');
+    await act(async () => scene().querySelector<HTMLButtonElement>('[data-node="hotspot:1"]')!.click());
+    expect(loadHotspotCalls).toHaveBeenCalledWith('sample', { qualified_name: 'sample.start', file_path: 'src/api/main.ts' }, expect.anything());
+    expect(scene().getAttribute('data-edges')).toBe('2');
+    expect(scene().querySelector('[data-node="callers:tests"]')?.textContent).toBe('tests');
+    expect(scene().querySelector('[data-node="callees:src/store"]')?.textContent).toBe('src/store');
+    // A caller box says what it stands for and lists its files; a file opens its source.
+    await act(async () => scene().querySelector<HTMLButtonElement>('[data-node="callers:tests"]')!.click());
+    expect(host.querySelector('.spatial-eyebrow')?.textContent).toBe('Code that calls the hotspot');
+    expect(host.textContent).toContain('42 calls to the selected hotspot from 2 files');
+    const file = [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('tests/test_main.c'))!;
+    expect(file.textContent).toBe('tests/test_main.c40 calls');
+    await act(async () => file.click());
+    expect(onNavigate).toHaveBeenCalledWith('tests/test_main.c', 1);
+    // The calls stay while their box is inspected, and were read once.
+    expect(scene().querySelector('[data-node="callees:src/store"]')).not.toBeNull();
+    expect(loadHotspotCalls).toHaveBeenCalledTimes(1);
+    // The empty background lets them go.
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Empty background"]')!.click());
+    expect(scene().querySelector('[data-node="callers:tests"]')).toBeNull();
 });
 
 it('focuses an aggregated hotspot area and restores all areas on empty background', async () => {

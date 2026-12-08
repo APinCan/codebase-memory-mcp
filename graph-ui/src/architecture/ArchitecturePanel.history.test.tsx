@@ -279,6 +279,16 @@ describe('Architecture back and forward (K27)', () => {
         expect(back()?.title).toBe('Back to System structure · api · 1 group open (Alt+Left)');
     });
 
+    it('brings a group into view when it is expanded from the whole system, so its components can be read', async () => {
+        await render();
+        await selectView('structure');
+        await press(container.querySelector<HTMLButtonElement>('[data-system-node="g:api"]'));
+        await clickText('Expand group');
+        expect(focus()).toBe('g:api');
+        expect(container.querySelector('[data-system-node="member:g:api:api"]')).not.toBeNull();
+        expect(back()?.title).toBe('Back to System structure (Alt+Left)');
+    });
+
     it('steps through Behavior starts and followed calls, and an automatic start is no extra step', async () => {
         await render();
         await selectView('structure');

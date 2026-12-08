@@ -16,6 +16,7 @@ import SourceMetricsDetails from './SourceMetricsDetails';
 import type { CoverageIndex } from '../app/tree-model';
 import { buildHotspotGraph, collectHotspots, hotspotsForNode, hotspotSignals, hotspotIdentity } from './hotspot-map';
 import { hotspotAreas } from './hotspot-areas';
+import { loadHotspotCalls, withHotspotCalls, type CallArea, type HotspotCalls } from './hotspot-calls';
 import { useViewPreferences } from '../settings/view-preferences';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
 import ArchitectureHeading from './ArchitectureHeading';
@@ -53,7 +54,7 @@ class SceneBoundary extends Component<{ children: ReactNode }, { failed: boolean
 }
 
 const viewNotes: Record<SemanticView, string> = {
-    overview: 'Find the main parts. Select an area to inspect its connections, then open its files.',
+    overview: 'Where the code lives: folders and how they connect. Select an area to inspect its connections, then open its files.',
     dependencies: 'Follow directed dependencies. Select a connection to see the indexed source behind it.',
     entryPoints: 'Choose a starting point and follow its static call graph. Depth measures call distance, not execution order.',
     routes: 'Explore HTTP and asynchronous connections to indexed endpoints. Registrations without a resolved connection remain visible.',
@@ -133,6 +134,20 @@ function ExternalItems({ id, items, limit, onMore }: { id: string; items: Extern
     </div>;
 }
 
+/** The files behind a caller or callee box or line beside a hotspot, busiest first; each opens its source. */
+function CallFiles({ area, limit, onMore, onOpen }: { area: CallArea; limit: number; onMore: () => void; onOpen: (file: string) => void }) {
+    const busiest = area.files[0]?.count ?? 1;
+    return <div className="spatial-links" aria-label={area.side === 'callers' ? 'Files that call the hotspot' : 'Files the hotspot calls'}>
+        <h4>{area.files.length.toLocaleString()} {area.files.length === 1 ? 'file' : 'files'}</h4>
+        {area.files.slice(0, limit).map(file => <button key={file.file} title={`Open ${file.file}`} onClick={() => onOpen(file.file)}>
+            <span className="spatial-link-name">{file.file}</span>
+            <span className="spatial-link-count">{file.count.toLocaleString()} {file.count === 1 ? 'call' : 'calls'}</span>
+            <i style={{ width: `${Math.max(4, file.count / busiest * 100)}%` }} />
+        </button>)}
+        {area.files.length > limit && <button onClick={onMore}>{area.files.length - limit} more</button>}
+    </div>;
+}
+
 /**
  * The busiest pairs of parts on the map, the list beside the thickest lines. Shown while
  * nothing is selected; a row selects the busiest relationship of its pair.
@@ -187,6 +202,10 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const [includeLibrary, setIncludeLibrary] = useState(false);
     // Generated code (a tree-sitter parser.c) is hidden the same way, with its own checkbox.
     const [includeGenerated, setIncludeGenerated] = useState(false);
+    // Hotspots: the hotspot whose callers and callees stand beside it (hotspot-calls.ts). It stays while
+    // one of its caller or callee boxes or lines is inspected, and goes when the selection does.
+    const [callFocus, setCallFocus] = useState<{ scope: string; id: string }>();
+    const [callReading, setCallReading] = useState<{ key: string; calls?: HotspotCalls; error?: string }>();
     // A reindex clears the hotspot area; a view that mounts again keeps the place it is handed.
     useOnIdentityChange(`${project}:${generation ?? ''}`, () => { if (place.hotspotArea) changePlace({ hotspotArea: undefined }, true); });
     const routeBase = `${project}:${generation ?? ''}`;
@@ -232,8 +251,25 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
         view, areaPath, filePath, entryId: currentEntry?.id, entryQualifiedNames: overview.entryPoints.flatMap(entry => entry.qualifiedName ? [entry.qualifiedName] : []), depth, filter,
         routes: overview.routes, routeSnapshot, knownFiles: [...catalog.files.keys()], visibleFiles, groupRoutes: true, hideTestRoutes: !includeTestRoutes,
     }), [view, areaPath, filePath, currentEntry?.id, depth, filter, overview.routes, overview.entryPoints, routeSnapshot, catalog, visibleFiles, includeTestRoutes]);
-    const model = useMemo(() => view === 'hotspots' ? buildHotspotGraph(graph, focusedHotspots, filter) : buildSemanticGraph(graph, { ...sourceOptions, relations }),
+    const baseModel = useMemo(() => view === 'hotspots' ? buildHotspotGraph(graph, focusedHotspots, filter) : buildSemanticGraph(graph, { ...sourceOptions, relations }),
         [graph, view, focusedHotspots, filter, sourceOptions, relations]);
+    const scope = `${project}:${generation ?? ''}:${baseModel.scopeKey}:${view}:${filter}:${hotspotArea ?? ''}`;
+    // The selected hotspot's calls are read from the whole index: the loaded sample holds few of them.
+    const callFocusId = view === 'hotspots' && selection?.scope === scope && callFocus?.scope === scope ? callFocus.id : undefined;
+    const callSymbol = callFocusId ? baseModel.nodes.find(node => node.id === callFocusId)?.graphNode : undefined;
+    const callKey = callSymbol?.qualified_name ? `${project}:${generation ?? ''}:${callSymbol.qualified_name}@${callSymbol.file_path ?? ''}` : undefined;
+    const callName = callSymbol?.qualified_name, callFile = callSymbol?.file_path;
+    useEffect(() => {
+        // The last answer is kept, so selecting the same hotspot again does not ask again.
+        if (!callKey || !active || callReading?.key === callKey) return;
+        const controller = new AbortController();
+        void loadHotspotCalls(project, { qualified_name: callName, file_path: callFile }, { signal: controller.signal })
+            .then(calls => { if (!controller.signal.aborted) setCallReading({ key: callKey, calls }); })
+            .catch((error: unknown) => { if (!controller.signal.aborted) setCallReading({ key: callKey, error: error instanceof Error ? error.message : String(error) }); });
+        return () => controller.abort();
+    }, [project, callKey, callName, callFile, active, callReading?.key]);
+    const focusCalls = callFocusId && callReading?.key === callKey ? callReading?.calls : undefined;
+    const model = useMemo(() => callFocusId && focusCalls ? withHotspotCalls(baseModel, callFocusId, focusCalls) : baseModel, [baseModel, callFocusId, focusCalls]);
     // The buttons count every kind, also the ones a pressed button hides, so with a filter
     // on they read the counts from the same map built with all kinds.
     const relationCounts = useMemo(() => (relations.length && view !== 'hotspots' ? buildSemanticGraph(graph, sourceOptions) : model).relationCounts ?? {},
@@ -252,7 +288,6 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const hasSourceBricks = model.nodes.some(node => node.kind === 'area' || node.kind === 'file');
     // The role groups present on this map, for the legend (same rule the scene colours by).
     const shownRoles = useMemo(() => colorMetric !== 'role' ? [] : ROLE_ORDER.filter(role => model.nodes.some(node => nodeRole(node, catalog) === role)), [colorMetric, model.nodes, catalog]);
-    const scope = `${project}:${generation ?? ''}:${model.scopeKey}:${view}:${filter}:${hotspotArea ?? ''}`;
     const selectedNode = selection?.scope === scope ? model.nodes.find(node => node.id === selection.node) : undefined;
     const selectedEdge = selection?.scope === scope ? allEdges.find(edge => edge.id === selection.edge) : undefined;
     const selectedMeasure = selectedNode ? measureSourceNode(selectedNode, catalog) : undefined;
@@ -273,15 +308,20 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     // The server may send only part of the graph; this says how much, wherever the map relies on it.
     const sampled = graph.total_nodes > graph.nodes.length;
     const sampleText = `${graph.nodes.length.toLocaleString()} of ${graph.total_nodes.toLocaleString()} indexed symbols`;
+    // A caller or callee box or line beside a hotspot, for the chat: which side, the area and its busiest files.
+    const callEvidence = (area: CallArea) => ({ side: area.side, area: area.area, calls: area.calls,
+        files: area.files.slice(0, 24), omittedFiles: Math.max(0, area.files.length - 24) });
     const nodeEvidence = (node: SemanticNode) => ({ id: node.id, kind: node.kind, label: node.label, detail: node.detail,
         filePath: node.filePath, areaPath: node.areaPath, count: node.count, memberCount: node.members.length,
         members: node.members.slice(0, 24).map(graphNodeEvidence), omittedMembers: Math.max(0, node.members.length - 24),
-        ...(node.items ? { outsideNames: node.items.slice(0, 24), omittedNames: Math.max(0, node.items.length - 24) } : {}) });
+        ...(node.items ? { outsideNames: node.items.slice(0, 24), omittedNames: Math.max(0, node.items.length - 24) } : {}),
+        ...(node.calls ? { hotspotCalls: callEvidence(node.calls) } : {}) });
     const edgeEvidence = (edge: typeof model.edges[number]) => ({ id: edge.id, source: nodesById.get(edge.source)?.label ?? edge.source,
         target: nodesById.get(edge.target)?.label ?? edge.target, type: edge.type, count: edge.count,
         evidence: edge.evidence.slice(0, 24).map(item => ({ ...item, source: graphNodeEvidence(item.source), target: graphNodeEvidence(item.target) })),
         omittedEvidence: Math.max(0, edge.evidence.length - 24),
-        ...(edge.items ? { outsideNames: edge.items.slice(0, 24), omittedNames: Math.max(0, edge.items.length - 24) } : {}) });
+        ...(edge.items ? { outsideNames: edge.items.slice(0, 24), omittedNames: Math.max(0, edge.items.length - 24) } : {}),
+        ...(edge.calls ? { hotspotCalls: callEvidence(edge.calls) } : {}) });
     // Inside an opened area, file or hotspot area with nothing selected, the chat explains that scope (K7):
     // its measure, the parts shown, its hotspot findings and the connections between the parts.
     const openedEvidence = () => {
@@ -315,10 +355,15 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const selectNode = (id: string) => {
         setSelection({ scope, node: id }); setMemberLimit(5);
         const node = nodesById.get(id);
+        // A hotspot brings its callers and callees; their own boxes keep them; anything else lets them go.
+        if (view === 'hotspots' && node?.graphNode) setCallFocus({ scope, id });
+        else if (!node?.calls) setCallFocus(undefined);
         if (node?.graphNode) onSelect?.(node.graphNode);
     };
+    // A caller or callee box opens the area its calls come from; the box of the quieter areas has none.
+    const opensGroup = (node: SemanticNode) => node.kind === 'file' || (node.kind === 'area' && Boolean(node.areaPath ?? node.calls?.area));
     const openGroup = (node: SemanticNode) => {
-        if (node.kind === 'area') changePlace({ areaPath: node.areaPath, filePath: undefined });
+        if (node.kind === 'area') changePlace({ areaPath: node.areaPath ?? node.calls?.area, filePath: undefined });
         else if (node.kind === 'file') changePlace({ filePath: node.filePath });
         if (view === 'routes' || view === 'hotspots') onView('overview');
         setSelection(undefined);
@@ -391,15 +436,17 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                 </div>
                 <SceneBoundary key={project}>
                 {model.nodes.length ? <ArchitectureScene model={sceneModel} selectedId={selectedNode?.id} selectedEdgeId={selectedEdge?.id} onSelect={selectNode}
-                    onSelectEdge={pickEdge} onOpen={id => { const node = nodesById.get(id); if (node?.routePrefix) onFilter?.(node.routePrefix); else if (node && (node.kind === 'area' || node.kind === 'file')) openGroup(node); }} onClearSelection={clearScope} active={active} planar={planar} resetKey={resetKey} catalog={catalog} heightMetric={heightMetric} colorMetric={colorMetric} hotspots={hotspotCatalog} showHotspots={showHotspots}
+                    onSelectEdge={pickEdge} onOpen={id => { const node = nodesById.get(id); if (node?.routePrefix) onFilter?.(node.routePrefix); else if (node && opensGroup(node)) openGroup(node); }} onClearSelection={clearScope} active={active} planar={planar} resetKey={resetKey} catalog={catalog} heightMetric={heightMetric} colorMetric={colorMetric} hotspots={hotspotCatalog} showHotspots={showHotspots}
                     adaptiveLabels={view === 'overview' || view === 'dependencies' || view === 'routes'} bundled={bundled} onHiddenNames={setHiddenNames} />
                     : <div className="spatial-unavailable">{filter ? 'No matching graph evidence. Try a broader filter.' : view === 'hotspots' ? 'No ranked hotspot measurements are available in this snapshot.' : view === 'entryPoints' ? 'No indexed entry points in this snapshot.' : view === 'routes' ? 'No endpoint evidence is available in this snapshot.' : filePath ? 'No indexed symbols in this file. Use “Read this file” to inspect its source.' : 'No source nodes are available in this repository snapshot.'}</div>}
-            </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span>{model.nodes.length > 0 && hiddenNames > 0 && <span className="spatial-hidden-names">{hiddenNames} {hiddenNames === 1 ? 'name' : 'names'} hidden so labels do not overlap · point at a part or zoom in to read them</span>}<span>{planar ? 'Drag to pan' : 'Drag to orbit'} · scroll to zoom · select to inspect</span></div></div>
+            </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span>{model.nodes.length > 0 && hiddenNames > 0 && <span className="spatial-hidden-names">{hiddenNames} {hiddenNames === 1 ? 'name' : 'names'} hidden so labels do not overlap · point at a part{planar ? ' or zoom in' : ', zoom in or try Plan'} to read them</span>}<span>{planar ? 'Drag to pan' : 'Drag to orbit'} · scroll to zoom · select to inspect</span></div></div>
             <aside className="spatial-inspector" aria-label="Architecture inspector">
-                {selectedEdge ? <><span className="spatial-eyebrow">{selectedEdge.items ? 'Connection outside the repository' : 'Indexed connection'}</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
+                {selectedEdge ? <><span className="spatial-eyebrow">{selectedEdge.items ? 'Connection outside the repository' : selectedEdge.calls ? 'Calls of the selected hotspot' : 'Indexed connection'}</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
                     {selectedEdge.items ? <p>{relationName(selectedEdge.type)} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'place' : 'places'} in the code, counted from the whole index</p>
+                        : selectedEdge.calls ? <p>{selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'call' : 'calls'}, counted from the whole index</p>
                         : <p>{selectedEdge.type} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'relationship' : 'relationships'}{selectedEdge.evidence.length < selectedEdge.count ? ` · ${selectedEdge.evidence.length.toLocaleString()} of them in the loaded sample, listed below` : ''}</p>}
                     {selectedEdge.items && <ExternalItems id={selectedEdge.target} items={selectedEdge.items} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} />}
+                    {selectedEdge.calls && <CallFiles area={selectedEdge.calls} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} onOpen={file => onNavigate(file, 1)} />}
                     {/* A line on the map stands for every kind between the two parts; these switch between them. */}
                     {selectedPair && selectedPair.edges.length > 1 && <div className="spatial-pair-kinds" role="group" aria-label="Relationship kinds between these parts">
                         {selectedPair.edges.map(edge => <button key={edge.id} aria-pressed={edge.id === selectedEdge.id} onClick={() => pickEdge(edge.id)}>
@@ -411,15 +458,18 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                         {evidence.routePath && <code>{evidence.routePath}</code>}<small>{evidence.source.file_path}{evidence.source.start_line ? `:${evidence.source.start_line}` : ''}</small>
                         <small>{evidence.id === undefined ? 'Index relationship' : `Edge #${evidence.id}`}{evidence.strategy ? ` · ${evidence.strategy}` : ''}{evidence.via ? ` · ${evidence.via}` : ''}</small>
                     </article>)}</div>{selectedEdge.evidence.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More source evidence</button>}
-                </> : selectedNode ? <><span className="spatial-eyebrow">{selectedNode.kind === 'area' ? 'Inferred source area' : selectedNode.kindLabel ?? selectedNode.kind}</span><h3>{selectedNode.label}</h3><p>{selectedNode.detail}</p>
+                </> : selectedNode ? <><span className="spatial-eyebrow">{selectedNode.kind === 'area' && !selectedNode.calls ? 'Inferred source area' : selectedNode.kindLabel ?? selectedNode.kind}</span><h3>{selectedNode.label}</h3><p>{selectedNode.detail}</p>
+                    {selectedNode.id === callFocusId && callKey && callReading?.key !== callKey && <p role="status" className="spatial-notice">Reading its callers and callees from the whole index…</p>}
+                    {selectedNode.id === callFocusId && callReading?.key === callKey && callReading?.error && <p role="note" className="spatial-notice">Callers and callees unavailable: {callReading?.error}</p>}
                     {/* Say plainly why there are no numbers, instead of showing zeros. */}
                     {selectedNode.notLoaded ? <p className="spatial-not-loaded" role="note">The index lists files here, but none of their symbols are in the loaded sample ({sampleText}). {graph.file_links ? 'Its connections are counted from the whole index; its size cannot be drawn: the line count is missing, not zero.' : 'Its connections and size cannot be drawn: the counts are missing, not zero.'}</p>
                         : <SelectedConnections nodeId={selectedNode.id} edges={edges} labelOf={id => nodesById.get(id)?.label ?? id}
                             onPick={pickEdge} />}
                     {selectedMeasure && <details className="spatial-selection-details"><summary>{selectedMeasure.files.toLocaleString()} {selectedMeasure.files === 1 ? 'file' : 'files'} · {selectedMeasure.lines === undefined ? selectedNode.notLoaded ? 'line count not loaded' : 'line count unknown' : `${selectedMeasure.lines.toLocaleString()} indexed lines`}</summary><SourceMetricsDetails measure={selectedMeasure} catalog={catalog} /></details>}
                     {selectedNode.items && <ExternalItems id={selectedNode.id} items={selectedNode.items} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} />}
+                    {selectedNode.calls && <CallFiles area={selectedNode.calls} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} onOpen={file => onNavigate(file, 1)} />}
                     {selectedHotspots && <details className="spatial-hotspot-details"><summary>{selectedHotspots.findings.length} hotspot findings · peak fan-in {selectedHotspots.maxFanIn ?? 'unknown'}</summary><p>Static incoming references, not runtime frequency.</p>{selectedHotspots.findings.slice(0, memberLimit).map(finding => <article key={hotspotIdentity(finding)}><button disabled={!finding.filePath} onClick={() => onNavigate(finding.filePath!, finding.line, finding.name)}>{finding.name}</button><div>{hotspotSignals(finding).map(signal => <span key={signal}>{signal}</span>)}</div></article>)}{selectedHotspots.findings.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More hotspot findings</button>}</details>}
-                    {(selectedNode.kind === 'area' || selectedNode.kind === 'file') && <button className="spatial-primary" onClick={() => openGroup(selectedNode)}>Open {selectedNode.kind === 'area' ? 'area' : 'file symbols'} →</button>}
+                    {opensGroup(selectedNode) && <button className="spatial-primary" onClick={() => openGroup(selectedNode)}>Open {selectedNode.kind === 'area' ? 'area' : 'file symbols'} →</button>}
                     {selectedNode.routePrefix && onFilter && <button className="spatial-primary" onClick={() => onFilter(selectedNode.routePrefix!)}>{text.showRoutes(selectedNode.count)}</button>}
                     {selectedNode.filePath && <button onClick={() => onNavigate(selectedNode.filePath!, selectedNode.line, selectedNode.label)}>Open source</button>}
                     {!!selectedNode.members.length && <details className="spatial-selection-details"><summary>Source members · {selectedNode.members.length}</summary><div className="spatial-members">{selectedNode.members.slice(0, memberLimit).map(node => <button key={`${node.qualified_name}:${node.id}`} onClick={() => inspectMember(node)}>{node.name}<small>{node.file_path}{node.start_line ? `:${node.start_line}` : ''}</small></button>)}</div>
