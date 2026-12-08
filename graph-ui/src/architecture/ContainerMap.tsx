@@ -177,6 +177,9 @@ export default function ContainerMap({ project, generation, active, filter, onNa
             {graph.nodes.length ? <ContainerSceneBoundary key={key}><ArchitectureScene model={graph} active={active} planar={planar} resetKey={resetKey} adaptiveLabels={graph.nodes.length > 16}
                 selectedId={selectedService?.id} selectedEdgeId={selectedEdge?.id} onSelect={selectService} onSelectEdge={id => { setSelected({ key, edge: id }); setSource(undefined); }}
                 onClearSelection={clearSelection} onOpen={id => { selectService(id); setFocus(id); }} /></ContainerSceneBoundary> : <p className="spatial-unavailable">No matching service declarations in the selected files.</p>}
+            {/* The colour key: which family (or source/image) each square colour stands for. */}
+            {layout && layout.colorKey.length > 0 && <div className="spatial-map-legend"><div className="spatial-language-legend" aria-label={text.serviceColors}>
+                {layout.colorKey.map(entry => <span key={entry.label}><i style={{ background: entry.color }} />{entry.label} · {entry.count}</span>)}</div></div>}
             <div className="spatial-map-caption"><span>Static declarations · not live containers</span><span>Double-click a square to focus · select an arrow for evidence</span></div></div>
             <aside className="spatial-inspector" aria-label="Service inspector">
                 {selectedService ? <><span className="spatial-eyebrow">Declared service</span><h3>{selectedService.name}</h3><p className="spatial-muted">{selectedService.project}</p>

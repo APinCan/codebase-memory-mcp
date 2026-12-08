@@ -88,6 +88,11 @@ export const architectureText = {
     includeLibraryFunctions: (hidden: number) => hidden ? `Include library functions (${hidden.toLocaleString()} hidden)` : 'Include library functions',
     includeLibraryCalls: (hidden: number) => hidden ? `Include library calls (${hidden.toLocaleString()} hidden)` : 'Include library calls',
     libraryFunctionsHint: 'Standard library functions such as strcmp or len. The project calls them from everywhere but does not change them.',
+    /** Routes › Service map: the colour key of the squares. */
+    serviceColors: 'Service colors',
+    otherServices: 'other',
+    builtFromSource: 'Built from source',
+    publishedImage: 'Published image',
     includeGeneratedCode: (hidden: number) => hidden ? `Include generated code (${hidden.toLocaleString()} hidden)` : 'Include generated code',
     generatedCodeHint: 'Code a tool wrote, such as a tree-sitter parser.c or a protobuf .pb.go. It runs a lot, but nobody edits it by hand.',
     showRoutes: (count: number) => `Show these ${count.toLocaleString()} routes →`,

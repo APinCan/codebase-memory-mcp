@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { layoutContainers } from './container-layout';
 import type { ContainerTopology } from './container-topology';
 import type { SemanticGraph } from './semantic-graph';
+import { PART_ROLES } from './part-roles';
+import { OTHER_COLOR } from './service-families';
 const topology = (): ContainerTopology => ({ services: ['frontend', 'worker', 'db', 'isolated'].map(id => ({
     id, name: id, project: 'p', manifest: 'compose.yml', line: 1, sourcePaths: [], networks: [], ports: [],
 })), connections: [
@@ -81,6 +83,26 @@ describe('service map layout', () => {
             expect(nodes.get(service.id)!.position[0]).toBeLessThan(nodes.get('service-067')!.position[0]);
         }
         expect(layoutContainers({ ...input, services: [...input.services].reverse(), connections: [...input.connections].reverse() })).toEqual(result);
+    });
+    it('puts each family of services on a line of its own, in the family colour, with a key', () => {
+        const names = ['smoke', 'smoke-amd64', 'smoke-windows', 'build', 'build-arm', 'test', 'test-unit', 'db'];
+        const input: ContainerTopology = { ...topology(), connections: [], services: names.map(name => ({ ...topology().services[0], id: name, name })) };
+        const result = layoutContainers(input), nodes = new Map(result.graph.nodes.map(node => [node.id, node]));
+        const lineOf = (id: string) => nodes.get(id)!.position[2];
+        // One line per family: the same depth inside a family, a different one between families.
+        expect(new Set(['smoke', 'smoke-amd64', 'smoke-windows'].map(lineOf)).size).toBe(1);
+        expect(lineOf('build')).toBe(lineOf('build-arm'));
+        expect(new Set(['smoke', 'build', 'test', 'db'].map(lineOf)).size).toBe(4);
+        expect(nodes.get('smoke-amd64')!.tint).toBe(PART_ROLES.product.color);
+        expect(nodes.get('db')!.tint).toBe(OTHER_COLOR);
+        expect(result.colorKey.map(entry => [entry.label, entry.count])).toEqual([['smoke', 3], ['build', 2], ['test', 2], ['other', 1]]);
+        expectSeparatedSquares(result.graph);
+    });
+    it('keeps the source and image colours when the names form no families', () => {
+        const result = layoutContainers(topology());
+        expect(result.colorKey.map(entry => entry.label)).toEqual(['Published image']);
+        const alike = layoutContainers(serviceMap(12));
+        expect(alike.colorKey.map(entry => [entry.label, entry.count])).toEqual([['Published image', 12]]);
     });
     it('keeps cycle membership and layout stable across traversal order in a large graph', () => {
         const input = serviceMap(68);
