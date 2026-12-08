@@ -8,6 +8,7 @@ import type { ServiceEvidence } from './container-topology';
 import { useSelectionEvidence, type SelectionEvidenceListener } from '../galaxy/selection-evidence';
 import { architectureText as text } from './strings';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
+import ArchitectureHeading from './ArchitectureHeading';
 import './spatial-architecture.css';
 import './container-map.css';
 
@@ -16,6 +17,8 @@ interface Props {
     /** Leads from a project without deployment files to the routes it does have. */
     onShowEndpoints?: () => void;
     navigation?: ReactNode;
+    /** The Service map / Endpoints switch and the filter, shown after the location in the first row. */
+    scopeTools?: ReactNode;
 }
 /** Reading the deployment inventory: a project without Compose files is an answer, not a failure. */
 type Discovery = keyof typeof text.serviceMap | undefined;
@@ -30,7 +33,7 @@ const relativeSource = (absolute: string, selection: ContainerSelection) => {
     return absolute.startsWith(prefix) ? absolute.slice(prefix.length) : undefined;
 };
 
-export default function ContainerMap({ project, generation, active, filter, onNavigate, onClearSelection, onSelectionEvidence, onShowEndpoints, navigation }: Props) {
+export default function ContainerMap({ project, generation, active, filter, onNavigate, onClearSelection, onSelectionEvidence, onShowEndpoints, navigation, scopeTools }: Props) {
     const [available, setAvailable] = useState<ProjectEntry[]>([]);
     const [selections, setSelections] = useState<ContainerSelection[]>([]);
     const [discovery, setDiscovery] = useState<Discovery>('reading');
@@ -146,24 +149,26 @@ export default function ContainerMap({ project, generation, active, filter, onNa
         limitations: { warnings, unresolvedDestinations: topology?.unresolved.length, omittedNodes: graph?.omittedNodes, omittedEdges: graph?.omittedEdges,
             interpretation: 'Static declarations, not live containers. Startup dependencies are not calls. Configured destinations do not prove execution; source ownership is inferred from build inputs.' },
     } : undefined, active);
-    return <section className="spatial-architecture container-map" aria-label="Container service map">
-        <header className="spatial-heading"><div><span className="spatial-eyebrow">Routes / Services</span><h2>How the services connect</h2>
-            <p>One square per declared service. Follow a connection to see the configuration and code behind it.</p></div>
-            <div className="spatial-camera-controls"><button aria-pressed={!planar} onClick={() => setPlanar(false)}>3D</button><button aria-pressed={planar} onClick={() => setPlanar(true)}>Plan</button>
-                <button onClick={() => setResetKey(value => value + 1)}>{text.fitMap}</button><RefreshControl labels={text.refreshFeedback.services} feedback={refresh.feedback} onRefresh={() => {
-                    refresh.begin();
-                    setRevision(value => value + 1);
-                    if (!selections.length || !selections[0].inventory.manifests.length) setDiscoveryRevision(value => value + 1);
-                }} /></div></header>
+    return <>
+        {/* The same heading line as every Architecture tab: title, a one-line hint, then Refresh, 3D, Plan and Fit map. */}
+        <ArchitectureHeading title="How the services connect" note="One square per declared service. Follow a connection to see the configuration and code behind it."
+            planar={planar} onPlanar={setPlanar} onFit={() => setResetKey(value => value + 1)}
+            refresh={<RefreshControl labels={text.refreshFeedback.services} feedback={refresh.feedback} onRefresh={() => {
+                refresh.begin();
+                setRevision(value => value + 1);
+                if (!selections.length || !selections[0].inventory.manifests.length) setDiscoveryRevision(value => value + 1);
+            }} />} />
+        <section className="spatial-architecture container-map" aria-label="Container service map">
+        {/* First where you are and what is shown (as in Endpoints, so the switch stays in place), then which Compose files. */}
+        <div className="spatial-controls"><div className="atlas-arch-context">{navigation}<nav aria-label="Service navigation"><button onClick={clearSelection}>All services</button>{focus && <span> / {servicesById.get(focus)?.name} and neighbors</span>}</nav>{scopeTools}</div>
+            <div className="container-edge-key"><span><i className="container-call-key" />Calls</span><label><input type="checkbox" checked={configured} onChange={event => setConfigured(event.target.checked)} />Configured destinations</label>
+                <label><input type="checkbox" checked={startup} onChange={event => setStartup(event.target.checked)} />Startup dependencies</label></div></div>
         <div className="container-projects" aria-label="Deployment sources">{selections.map((selection, index) => <label key={selection.inventory.project}><span>{selection.inventory.project}</span>
             <select aria-label={`Compose file for ${selection.inventory.project}`} value={selection.manifest} onChange={event => setSelections(current => current.map((item, i) => i === index ? { ...item, manifest: event.target.value } : item))}>
                 <option value="">Source only</option>{selection.inventory.manifests.map(path => <option key={path}>{path}</option>)}</select>
             {index > 0 && <button aria-label={`Remove ${selection.inventory.project}`} onClick={() => setSelections(current => current.filter((_, i) => i !== index))}>×</button>}</label>)}
             {selections.length < 4 && <select aria-label="Compare indexed project" value="" disabled={adding} onChange={event => { void addProject(event.target.value); }}><option value="">{adding ? 'Reading project…' : '+ Compare project'}</option>
                 {available.filter(entry => !selections.some(selection => selection.inventory.project === entry.name)).map(entry => <option key={entry.name} value={entry.name}>{entry.name}</option>)}</select>}</div>
-        <div className="spatial-controls"><div className="atlas-arch-context">{navigation}<nav aria-label="Service navigation"><button onClick={clearSelection}>All services</button>{focus && <span> / {servicesById.get(focus)?.name} and neighbors</span>}</nav></div>
-            <div className="container-edge-key"><span><i className="container-call-key" />Calls</span><label><input type="checkbox" checked={configured} onChange={event => setConfigured(event.target.checked)} />Configured destinations</label>
-                <label><input type="checkbox" checked={startup} onChange={event => setStartup(event.target.checked)} />Startup dependencies</label></div></div>
         {discovery && <div role="status" className="spatial-notice container-discovery" data-discovery={discovery}><p>{text.serviceMap[discovery]}</p>
             {discovery === 'none' && onShowEndpoints && <button className="spatial-primary" onClick={onShowEndpoints}>{text.showEndpoints}</button>}</div>}
         {!discovery && selections.length > 0 && !selections.some(selection => selection.manifest) && <p className="spatial-notice">Select a Compose file to show its declared services.</p>}
@@ -202,5 +207,5 @@ export default function ContainerMap({ project, generation, active, filter, onNa
         </>}
         <details className="spatial-coverage"><summary>Coverage and interpretation{warnings.length ? ` · ${warnings.length} notes` : ''}</summary><p>One selected Compose file per project. Overrides, includes, host environment values, and running-container state are not evaluated. Source grouping is inferred from build inputs, not guaranteed exclusive ownership.</p>
             {warnings.map(warning => <p key={warning}>{warning}</p>)}</details>
-    </section>;
+    </section></>;
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ArchitecturePanel from './ArchitecturePanel';
@@ -7,7 +7,8 @@ import type { ArchitecturePanelProps } from './ArchitecturePanel';
 import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
 import { architectureText as text } from './strings';
 vi.mock('./ArchitectureScene', () => ({ ArchitectureScene: () => <div data-testid="scene" /> }));
-vi.mock('./ContainerMap', () => ({ default: ({ filter }: { filter: string }) => <div data-testid="container-map" data-filter={filter} /> }));
+// The service map places the Routes switch and filter in its first row (scopeTools), so the stand-in shows them too.
+vi.mock('./ContainerMap', () => ({ default: ({ filter, scopeTools }: { filter: string; scopeTools?: ReactNode }) => <div data-testid="container-map" data-filter={filter}>{scopeTools}</div> }));
 
 let container: HTMLDivElement;
 let root: Root;

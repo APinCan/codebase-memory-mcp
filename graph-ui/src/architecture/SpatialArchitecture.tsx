@@ -19,6 +19,7 @@ import { buildHotspotGraph, collectHotspots, hotspotsForNode, hotspotSignals, ho
 import { hotspotAreas } from './hotspot-areas';
 import { useViewPreferences } from '../settings/view-preferences';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
+import ArchitectureHeading from './ArchitectureHeading';
 import './spatial-architecture.css';
 
 interface Props {
@@ -37,6 +38,8 @@ interface Props {
     place?: SpatialPlace;
     onPlace?: PlaceChange<SpatialPlace>;
     navigation?: ReactNode;
+    /** Routes: the Service map / Endpoints switch and the filter, shown after the location in the first row. */
+    scopeTools?: ReactNode;
 }
 
 class SceneBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -130,7 +133,7 @@ function BusiestConnections({ bundles, labelOf, onPick }: {
     </div>;
 }
 
-export default function SpatialArchitecture({ project, projectLabel, generation, graph, overview, view, filter, active, graphNote, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, onView, onFilter, coverage, place: liftedPlace, onPlace, navigation }: Props) {
+export default function SpatialArchitecture({ project, projectLabel, generation, graph, overview, view, filter, active, graphNote, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, onView, onFilter, coverage, place: liftedPlace, onPlace, navigation, scopeTools }: Props) {
     const [place, changePlace] = useLiftedPlace<SpatialPlace>(liftedPlace, onPlace, () => ({ planar: false }));
     const { planar } = place;
     // The place keeps the opened area or file and the hotspot area for Back and Forward (K27), but only the view
@@ -284,14 +287,13 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
         if (current) onSelect?.(current);
         openSource(node);
     };
-    return <section className="spatial-architecture" data-testid="spatial-architecture" aria-label="Spatial architecture explorer">
-        {/* One compact line: title, a one-line hint (full text on hover) and the camera buttons, so the map gets the height. */}
-        <div className="spatial-heading"><div className="spatial-title"><h2>{model.title}</h2><p title={viewNotes[view]}>{viewNotes[view]}</p></div>
-            <div className="spatial-camera-controls" role="group" aria-label="Map camera">
-                <button aria-pressed={!planar} onClick={() => changePlace({ planar: false })}>3D</button><button aria-pressed={planar} onClick={() => changePlace({ planar: true })}>Plan</button>
-                <button onClick={() => setResetKey(value => value + 1)}>{text.fitMap}</button>
-            </div>
-        </div>
+    return <>
+        {/* The same heading line as every Architecture tab: title, a one-line hint, then Refresh, 3D, Plan and Fit map. */}
+        <ArchitectureHeading title={model.title} note={viewNotes[view]} planar={planar} onPlanar={value => changePlace({ planar: value })}
+            onFit={() => setResetKey(value => value + 1)}
+            refresh={view === 'routes' ? <RefreshControl labels={text.refreshFeedback.routes} feedback={routeRefresh.feedback}
+                onRefresh={() => { routeRefresh.begin(); setRouteRevision(value => value + 1); }} /> : undefined} />
+        <section className="spatial-architecture" data-testid="spatial-architecture" aria-label="Spatial architecture explorer">
         <div className="spatial-controls">
             <div className="atlas-arch-context">{navigation}
             {(view === 'overview' || view === 'dependencies') && <nav aria-label="Architecture location"><button onClick={clearScope} title={project}>{projectLabel ?? project}</button>
@@ -299,13 +301,12 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
             </nav>}
             {view === 'hotspots' && (hotspotArea ? <nav aria-label="Hotspot area"><button onClick={clearScope}>All hotspots</button><span>/ {hotspotArea}</span></nav> : <span>All hotspots</span>)}
             {view === 'routes' && <span title={filter || undefined}>{filter || 'All endpoints'}</span>}
+            {scopeTools}
             </div>
             {['overview', 'dependencies', 'entryPoints'].includes(view) && <div className="spatial-projection-modes" role="group" aria-label="Overview mode"><button aria-pressed={view !== 'entryPoints'} onClick={() => onView('overview')}>Structure</button><button aria-pressed={view === 'entryPoints'} onClick={() => onView('entryPoints')}>Entry points</button></div>}
             {view === 'entryPoints' && <><label>Start <select aria-label="Entry point" value={currentEntry?.id ?? ''} onChange={event => { const node = entries.find(node => node.id === Number(event.target.value)); setEntryChoice(node ? { node, generation } : undefined); setSelection(undefined); }}>
                 {!entries.length && <option value="">No indexed entry points</option>}{entries.map(node => <option key={node.id} value={node.id}>{node.name} · {node.file_path}</option>)}
             </select></label><label>Call depth <select aria-label="Call depth" value={depth} onChange={event => setDepth(Number(event.target.value))}>{[1, 2, 3, 4].map(value => <option key={value}>{value}</option>)}</select></label></>}
-            {view === 'routes' && <RefreshControl labels={text.refreshFeedback.routes} feedback={routeRefresh.feedback}
-                onRefresh={() => { routeRefresh.begin(); setRouteRevision(value => value + 1); }} />}
             {view === 'routes' && <label className="spatial-gravity-toggle"><input type="checkbox" checked={includeTestRoutes} onChange={event => { setIncludeTestRoutes(event.target.checked); setSelection(undefined); }} />{routesChecking ? text.includeTestRoutesChecking : text.includeTestRoutes(model.hiddenRoutes ?? 0)}</label>}
             {filePath && (view === 'overview' || view === 'dependencies') && <button onClick={() => onNavigate(filePath, 1)}>Read this file</button>}
             {(view === 'overview' || view === 'dependencies') && <div className="spatial-relations" role="group" aria-label="Relationship types">
@@ -409,5 +410,5 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
         <p className="spatial-measure-note">{heightMetric === 'lines' ? `Height counts source size in floors: ${floorStepsText}.` : 'Heights are uniform.'} {colorMetric === 'role' ? 'Color groups parts by role, from folder and file names, then the main file type.' : colorMetric === 'language' ? 'Color follows file type.' : 'Color follows node kind.'} Gravity represents static fan-in. {catalog.total.measuredFiles.toLocaleString()} / {catalog.total.files.toLocaleString()} files have line measurements{catalog.partial ? '; totals cover measured files only' : ''}.</p>
         {graphNote && <details className="spatial-coverage"><summary>Index coverage and limits</summary><p>{graphNote}</p></details>}
         </details>
-    </section>;
+    </section></>;
 }

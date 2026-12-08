@@ -201,23 +201,24 @@ it('focuses an aggregated hotspot area and restores all areas on empty backgroun
 /*
  * Hand test 2026-10-04 (A3): "Refresh connections" fetched everything again and nothing on screen changed. Now the
  * button says it runs, the map keeps the connections it shows meanwhile, and a status names the time and the result.
+ * The button is called "Refresh" as in every Architecture tab; the status says that the connections were read again.
  */
-it('A3: Refresh connections says that it runs and what it found, and keeps the map while it runs', async () => {
+it('A3: Refresh (connections) says that it runs and what it found, and keeps the map while it runs', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
         vi.setSystemTime(new Date(2026, 9, 4, 13, 45, 12));
         const route: GraphNode = { id: 2, label: 'Route', name: '/api/', qualified_name: 'sample.route.2', file_path: 'app/urls.py', x: 0, y: 0, z: 0, size: 1, color: '' };
         const input: GraphData = { nodes: [node, route], edges: [], total_nodes: 2 };
         await act(async () => root.render(<SpatialArchitecture project="sample" graph={input} overview={overview} view="routes" filter="" active onNavigate={vi.fn()} onView={vi.fn()} />));
-        const refresh = () => [...host.querySelectorAll('button')].find(button => /^Refresh(ing)? connections/.test(button.textContent ?? ''))!;
+        const refresh = () => [...host.querySelectorAll('button')].find(button => /^Refresh(ing…)?$/.test(button.textContent ?? ''))!;
         const status = () => host.querySelector('[role="status"].atlas-refresh-status')?.textContent;
-        expect(refresh().textContent).toBe('Refresh connections');
+        expect(refresh().textContent).toBe('Refresh');
         expect(status()).toBe('');
 
         let finish!: (value: Awaited<ReturnType<typeof loadRouteGraph>>) => void;
         vi.mocked(loadRouteGraph).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
         await act(async () => refresh().click());
-        expect(refresh().textContent).toBe('Refreshing connections…');
+        expect(refresh().textContent).toBe('Refreshing…');
         expect(refresh().getAttribute('aria-disabled')).toBe('true');
         // The map keeps what it shows; it does not fall back to "reading" while the refresh runs.
         expect(host.textContent).not.toContain('Reading indexed endpoint connections…');
@@ -226,7 +227,7 @@ it('A3: Refresh connections says that it runs and what it found, and keeps the m
         await act(async () => refresh().click());
         expect(loadRouteGraph).toHaveBeenCalledTimes(2);
         await act(async () => finish({ relationships: [], truncated: false, warnings: [] }));
-        expect(refresh().textContent).toBe('Refresh connections');
+        expect(refresh().textContent).toBe('Refresh');
         expect(refresh().getAttribute('aria-disabled')).toBeNull();
         expect(status()).toBe('Up to date at 13:45:12: no changes since the last load');
 

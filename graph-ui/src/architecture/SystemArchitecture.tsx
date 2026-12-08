@@ -12,6 +12,7 @@ import { defaultJourneyStart } from './behavior-journey-model';
 import type { BehaviorPlace, JourneyPlace, PlaceChange, SystemPlace } from './architecture-history';
 import { useLiftedPlace, useOnIdentityChange } from './lifted-place';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
+import ArchitectureHeading from './ArchitectureHeading';
 import { nameOperations } from './operation-choices';
 import { RpcIntelligenceClient } from '../provider/rpc-client';
 import './system-architecture.css';
@@ -170,7 +171,7 @@ export default function SystemArchitecture({ project, generation, view, filter, 
     });
     const structureData = useMemo(() => data ? { ...data, dependencies: data.dependencies.filter(edge => connectionAllowed(edge.type, connectionView)) } : undefined, [data, connectionView]);
     const error = current?.error ?? (current?.response?.status === 'failed' ? current.response.error ?? 'Architecture analysis failed.' : undefined);
-    /* Refresh analysis and the Behavior Refresh say what they did (hand test 2026-10-04, A3). The same index answers with the same generation. */
+    /* The Refresh of System structure and of Behavior says what it did (hand test 2026-10-04, A3). The same index answers with the same generation. */
     const refresh = useRefreshFeedback({ key: requestKey, settled: Boolean(current) && !queryPending, value: current?.response?.generation, error });
     const refreshAnalysis = () => { refresh.begin(); setRevision(value => value + 1); };
     const chosenEntries = entryChoices?.project === project && entryChoices.generation === generation ? entryChoices.entries : data?.entrypoints ?? [];
@@ -359,11 +360,13 @@ export default function SystemArchitecture({ project, generation, view, filter, 
         }} /> : undefined;
     if (behaviorPage) return behaviorPage;
     return <section className="system-architecture" data-testid="system-architecture" aria-label={view === 'structure' ? 'System structure' : 'Behavior'} aria-busy={active && pending}>
-        <div className="system-toolbar">
-            <p>{view === 'structure' ? 'Inspect the parts and the code that connects them.' : 'Follow a question through the same system map.'}</p>
-            <RefreshControl className="atlas-arch-action system-refresh" labels={text.refreshFeedback.structure} feedback={refresh.feedback}
-                onRefresh={() => { refreshAnalysis(); setResetKey(value => value + 1); }} />
-        </div><div className="system-controls">
+        {/* The same heading line as every Architecture tab: title, a one-line hint, then Refresh, 3D, Plan and Fit map. */}
+        <ArchitectureHeading title={view === 'structure' ? 'How the parts connect' : 'A path through the system'}
+            note={view === 'structure' ? 'Inspect the parts and the code that connects them.' : 'Follow a question through the same system map.'}
+            planar={planar} onPlanar={value => changePlace({ structurePlanar: value })} onFit={() => setResetKey(value => value + 1)}
+            refresh={<RefreshControl labels={text.refreshFeedback.structure} feedback={refresh.feedback}
+                onRefresh={() => { refreshAnalysis(); setResetKey(value => value + 1); }} />} />
+        <div className="system-controls">
             <div className="system-scope-actions atlas-arch-context">{navigation}<button disabled={!focusId} onClick={clearSelection}>Whole system</button>{place.focus && <span title={place.focus.label}>/ {place.focus.label}</span>}</div>
             {view === 'structure' && <label>Connections <select aria-label="Connection view" value={connectionView} onChange={event => { setConnectionView(event.target.value as ConnectionView); setCyclesOnly(false); }}>
                 <option value="calls">Calls &amp; imports</option><option value="types">Type relationships</option><option value="all">All relationships</option>
@@ -396,7 +399,6 @@ export default function SystemArchitecture({ project, generation, view, filter, 
                     <div className="system-display-controls">
                         <span className="system-layout-hint" title="Directory ancestry determines placement. Connections still come from the indexed graph. Representatives provide location hints when no directory group is reported.">{data.overview || view === 'structure' ? 'Grouped by source location' : 'Ordered by call paths'}</span>
                         <label title="Ring area follows log(1 + visible links), relative to the busiest item in this view. Each directed relationship type counts once; this is visual load, not runtime activity."><input type="checkbox" checked={showConnectionLoad} onChange={event => setShowConnectionLoad(event.target.checked)} />Connection load</label>
-                        <div className="system-view-switch" role="group" aria-label="System camera"><button aria-pressed={!planar} onClick={() => changePlace({ structurePlanar: false })}>3D</button><button aria-pressed={planar} onClick={() => changePlace({ structurePlanar: true })}>Plan</button></div>
                     </div>
                     <div className="system-workspace"><div className="system-map">
                         {/* The reason for an empty projection outranks any filter that would also find nothing. */}
@@ -404,8 +406,7 @@ export default function SystemArchitecture({ project, generation, view, filter, 
                             onSelectNode={selectNode} onSelectEdge={selectEdge} onExpandNode={id => focus(id, toggled(id))} onClearSelection={clearSelection} highlightedPathIndex={view === 'behavior' ? highlightedPathIndex : undefined} resetKey={resetKey} planar={planar} active={active} showConnectionLoad={showConnectionLoad} /></Suspense>
                             : view === 'structure' && projectionUnavailable(data) ? <UnavailableProjection limits={projectionLimits(data)} />
                             : <div className="system-scene-empty">{view === 'behavior' ? filter ? 'No source paths match this filter. Clear it to see the entry point’s returned paths.' : 'No connected source path is available for this entry point.' : cyclesOnly ? 'No component cycles match the current filters in the returned analysis.' : filter ? 'No matching components. Try a broader filter or include unconnected components.' : data.components.length && !includeUnconnected ? 'No connected components match the current view. Change the connection filter or include unconnected components.' : text.projectionEmpty}</div>}
-                        <div className="system-map-caption"><span>{view === 'behavior' ? 'Arrows are indexed calls, not an execution timeline.' : 'Select to inspect · expand a group for its members'}{showConnectionLoad ? ' · rings show link load' : ''}</span>
-                            <button onClick={() => setResetKey(value => value + 1)}>Fit view</button></div>
+                        <div className="system-map-caption"><span>{view === 'behavior' ? 'Arrows are indexed calls, not an execution timeline.' : 'Select to inspect · expand a group for its members'}{showConnectionLoad ? ' · rings show link load' : ''}</span></div>
                     </div><aside className="system-inspector" aria-label="System evidence inspector">
                         {edge ? <><span className="system-eyebrow">{edge.type.replaceAll('_', ' ')}</span><h3>{model.nodes.find(item => item.id === edge.source)?.label ?? data.components.find(item => item.id === edge.source)?.label ?? edge.source} → {model.nodes.find(item => item.id === edge.target)?.label ?? data.components.find(item => item.id === edge.target)?.label ?? edge.target}</h3>
                             {corridorWitnesses.length > 0 && <><p>{corridorWitnesses.length} calls in the selected corridor.</p>{corridorWitnesses.slice(0, listLimit).map(witness => <CallWitness key={witness.edge_id} witness={witness} type={edge.behaviorEdges?.find(item => item.id === witness.edge_id)?.type ?? edge.type} onOpen={open} onNavigate={onNavigate} />)}
@@ -445,7 +446,7 @@ export default function SystemArchitecture({ project, generation, view, filter, 
                                 </div>)}
                                 <details className="system-representatives"><summary>Representative sources</summary>{selectedComponent.representatives.map(symbol => <EvidenceSource key={symbol.id} symbol={symbol} onOpen={open} />)}
                                     <p className="system-small">Sources shown are examples; the membership count includes the whole returned group.</p></details>
-                            </> : <><span className="system-eyebrow">Inspect the evidence</span><h3>{view === 'structure' ? 'How the parts connect' : 'A path through the system'}</h3>
+                            </> : <><span className="system-eyebrow">Inspect the evidence</span><h3>Nothing selected</h3>
                                 <p>Select a component, symbol or connection to inspect its source evidence.</p><p>{view === 'structure' ? 'Collaboration groups are inferred from indexed interactions. They do not establish deployment boundaries.' : 'Each arrow follows a recorded relationship. Static paths describe possible interactions, not observed execution.'}</p></>}
                     </aside></div>
                     {(model.omittedNodes > 0 || model.omittedEdges > 0) && <p className="system-limit">{view === 'structure' ? 'This scope has additional detail.' : 'Additional detail is outside this scene.'} {model.omittedNodes} nodes and {model.omittedEdges} connections are outside this scene. Returned findings remain available below.</p>}

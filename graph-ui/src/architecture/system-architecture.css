@@ -5,9 +5,7 @@
 .atlas-architecture[data-system-view] .atlas-arch-heading p { margin: 0; font-size: 12px; }
 .atlas-architecture[data-system-view] .atlas-arch-project { display: none; }
 .atlas-architecture[data-system-view] .atlas-arch-toolbar { margin-bottom: 12px; gap: 8px; }
-.system-toolbar, .system-reading-status, .system-map-caption { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
-.system-toolbar { margin-bottom: 10px; gap: 8px; }
-.system-toolbar p { margin: 0 auto 0 0; }
+.system-reading-status, .system-map-caption { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
 .system-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; }
 .system-controls label, .system-path-picker { display: flex; align-items: center; gap: 7px; color: var(--atlas-dim); font-size: 11px; }
 .system-controls .system-focus-picker { flex: 1 1 100%; font-size: 12px; }
@@ -121,9 +119,6 @@
 .system-display-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin: 0 0 10px; color: var(--atlas-dim); font-size: 11px; }
 .system-layout-hint { margin-right: auto; }
 .system-display-controls label { display: flex; align-items: center; gap: 8px; }
-.system-view-switch { display: flex; border: 1px solid var(--atlas-line); border-radius: 7px; padding: 2px; }
-.system-view-switch button { background: transparent; color: var(--atlas-dim); border: 0; border-radius: 4px; padding: 5px 12px; font: inherit; }
-.system-view-switch button[aria-pressed=true] { background: color-mix(in srgb, var(--arch-accent) 12%, transparent); color: var(--atlas-fg); }
 .system-color-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 2px; color: var(--atlas-dim); font-size: 10px; }
 .system-color-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .system-color-legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; opacity: .7; }

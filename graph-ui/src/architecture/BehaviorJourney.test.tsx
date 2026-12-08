@@ -101,7 +101,7 @@ describe('behavior journeys', () => {
         const onPlace = vi.fn();
         const props = await render(fixture(), { targetId: 9, place: { step: 3, planar: true }, onPlace });
         expect(container.querySelector('[aria-label="Walk the call chain"] span')?.textContent).toBe('4 / 9');
-        expect(container.querySelector('[aria-label="Behavior camera"] button[aria-pressed="true"]')?.textContent).toBe('Plan');
+        expect(container.querySelector('[aria-label="Map camera"] button[aria-pressed="true"]')?.textContent).toBe('Plan');
         await click('Next →');
         expect(onPlace).toHaveBeenLastCalledWith({ step: 4 }, undefined);
         await click('3D');
@@ -118,7 +118,7 @@ describe('behavior journeys', () => {
         await render(fixture(), { ...props, targetId: undefined });
         await render(fixture(), { ...props, targetId: 9 });
         expect(container.querySelector('[aria-label="Walk the call chain"] span')?.textContent).toBe('1 / 9');
-        expect(container.querySelector('[aria-label="Behavior camera"] button[aria-pressed="true"]')?.textContent).toBe('Plan');
+        expect(container.querySelector('[aria-label="Map camera"] button[aria-pressed="true"]')?.textContent).toBe('Plan');
     });
     it('shows exact argument expressions and declaration facts without inventing argument-to-parameter bindings', async () => {
         const data = fixture();
@@ -166,7 +166,7 @@ describe('behavior journeys', () => {
         // Without a requested entry the journey falls back to the first entry point (Django: main in manage.py-tpl).
         await render(fixture(), { entryId: undefined });
         const start = container.querySelector<HTMLSelectElement>('[aria-label="Behavior entry point"]')!;
-        expect(container.querySelector('.behavior-heading h2')?.textContent).toBe('What can operation1 call?');
+        expect(container.querySelector('.arch-tab-heading h2')?.textContent).toBe('What can operation1 call?');
         expect(start.value).toBe('1');
         expect(start.selectedOptions[0]?.textContent).toBe('operation1 · src/part1.ts');
     });

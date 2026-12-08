@@ -18,8 +18,9 @@ import type { SystemArchitectureLoader, SystemProjection, SystemSymbol } from '.
 vi.mock('./ArchitectureScene', () => ({ ArchitectureScene: (props: ArchitectureSceneProps) => <div data-testid="scene">
     {props.model.nodes.map(node => <button key={node.id} data-node={node.id} onClick={() => props.onSelect(node.id)} onDoubleClick={() => props.onOpen?.(node.id)}>{node.label}</button>)}
     <button aria-label="Empty background" onClick={props.onClearSelection} /></div> }));
-vi.mock('./ContainerMap', () => ({ default: ({ filter, navigation }: { filter: string; navigation?: ReactNode }) =>
-    <div data-testid="container-map" data-filter={filter}><div className="atlas-arch-context" data-testid="container-location">{navigation}</div></div> }));
+// Like the real service map: the location, then the Routes switch and filter (scopeTools) in the first row.
+vi.mock('./ContainerMap', () => ({ default: ({ filter, navigation, scopeTools }: { filter: string; navigation?: ReactNode; scopeTools?: ReactNode }) =>
+    <div data-testid="container-map" data-filter={filter}><div className="atlas-arch-context" data-testid="container-location">{navigation}{scopeTools}</div></div> }));
 vi.mock('./route-graph-source', () => ({ loadRouteGraph: vi.fn(async () => ({ relationships: [], truncated: false, warnings: [] })) }));
 vi.mock('./BehaviorSourceEvidence', () => ({ default: () => <div /> }));
 vi.mock('../app/atlas-api', () => ({ AtlasApi: class { flows() { return Promise.resolve([]); } } }));
@@ -125,12 +126,13 @@ const planar = () => container.querySelector('[aria-label="Map camera"] button[a
 const perspective = () => container.querySelector('[aria-label="Routes perspective"] button[aria-pressed="true"]')?.textContent;
 const filter = () => container.querySelector<HTMLInputElement>('input[type="search"]')?.value;
 const focus = () => container.querySelector('[data-testid="system-scene"]')?.getAttribute('data-focus');
-const heading = () => container.querySelector('.behavior-heading h2')?.textContent;
+const heading = () => container.querySelector('.arch-tab-heading h2')?.textContent;
 const sceneLabels = () => [...container.querySelectorAll('[data-testid="scene"] [data-node]')].map(item => item.textContent);
 /** System structure and Behavior use the shared history rather than another local Back. */
 const inViewBack = () => buttons().find(button => button.textContent === '← Back' && !history()?.contains(button));
-const systemCamera = () => container.querySelector('[aria-label="System camera"] button[aria-pressed="true"]')?.textContent;
-const behaviorCamera = () => container.querySelector('[aria-label="Behavior camera"] button[aria-pressed="true"]')?.textContent;
+// System structure and Behavior use the same "Map camera" buttons as the other tabs (one heading per tab).
+const systemCamera = planar;
+const behaviorCamera = planar;
 const chainPosition = () => container.querySelector('[aria-label="Walk the call chain"] span')?.textContent;
 const pathButtons = () => [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Indexed paths"] button')];
 const chosenPath = () => pathButtons().findIndex(button => button.getAttribute('aria-pressed') === 'true') + 1;
@@ -339,7 +341,7 @@ describe('Architecture back and forward (K27)', () => {
         expect(systemCamera()).toBe('3D');
         expect(container.querySelector('[data-testid="system-scene"]')?.getAttribute('data-planar')).toBe('false');
         await doubleClick('[data-system-node="g:api"]');
-        await clickText('Plan', container.querySelector('[aria-label="System camera"]')!);
+        await clickText('Plan', container.querySelector('[aria-label="Map camera"]')!);
         expect(container.querySelector('[data-testid="system-scene"]')?.getAttribute('data-planar')).toBe('true');
         expect(position()).toBe('2/2');
         await press(container.querySelector<HTMLButtonElement>('[data-system-node="g:service"]'));
@@ -376,7 +378,7 @@ describe('Architecture back and forward (K27)', () => {
         await press(pathButtons()[1]);
         expect([chosenPath(), chainPosition()]).toEqual([2, '1 / 2']);
         expect(back()?.title).toBe('Back to Behavior · main → save (Alt+Left)');
-        await clickText('Plan', container.querySelector('[aria-label="Behavior camera"]')!);
+        await clickText('Plan', container.querySelector('[aria-label="Map camera"]')!);
         expect(position()).toBe('3/3');
         expect(back()?.title).toBe('Back to Behavior · main → save (Alt+Left)');
 

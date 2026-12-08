@@ -492,7 +492,7 @@ describe('system architecture workspace', () => {
         expect(loader.mock.calls[2][0]).toEqual({ project: 'sample', entryNodeId: undefined, includeBehaviorEvidence: true });
         expect(loader).toHaveBeenCalledTimes(3);
         // The stale choice is dropped; the Start field names the operation the reopened journey shows.
-        expect(container.querySelector('.behavior-heading h2')?.textContent).toBe('What can start call?');
+        expect(container.querySelector('.arch-tab-heading h2')?.textContent).toBe('What can start call?');
         expect(container.querySelector<HTMLSelectElement>('[aria-label="Behavior entry point"]')?.value).toBe('1');
         expect(container.textContent).not.toContain('Entry snapshot changed.');
     });
@@ -638,32 +638,32 @@ describe('system architecture workspace', () => {
     });
 });
 
-/* Hand test 2026-10-04 (A3): "Refresh analysis" and the Behavior "Refresh" read again and said nothing. */
+/* Hand test 2026-10-04 (A3): "Refresh analysis" and the Behavior "Refresh" read again and said nothing. Both are now "Refresh", as in every tab. */
 describe('system architecture refresh feedback', () => {
     const refresh = (pattern: RegExp) => [...container.querySelectorAll('button')].find(element => pattern.test(element.textContent ?? ''))!;
     const status = () => container.querySelector('[role="status"].atlas-refresh-status')?.textContent;
     afterEach(() => { vi.useRealTimers(); });
 
-    it('A3: Refresh analysis is busy while it runs, then names the time and whether the index changed', async () => {
+    it('A3: Refresh (analysis) is busy while it runs, then names the time and whether the index changed', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         vi.setSystemTime(new Date(2026, 9, 4, 18, 0, 9));
         const loader = vi.fn<SystemArchitectureLoader>().mockResolvedValue(response(overviewFixture()));
         await render(loader);
         let finish!: (value: SystemArchitectureResponse) => void;
         loader.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-        await act(async () => refresh(/^Refresh(ing)? analysis/).click());
-        expect(refresh(/^Refresh(ing)? analysis/).textContent).toBe('Refreshing analysis…');
-        expect(refresh(/^Refresh(ing)? analysis/).getAttribute('aria-disabled')).toBe('true');
+        await act(async () => refresh(/^Refresh(ing…)?$/).click());
+        expect(refresh(/^Refresh(ing…)?$/).textContent).toBe('Refreshing…');
+        expect(refresh(/^Refresh(ing…)?$/).getAttribute('aria-disabled')).toBe('true');
         // The structure stays on screen meanwhile.
         expect(container.querySelector('[data-testid="system-scene"]')).not.toBeNull();
         await act(async () => finish(response(overviewFixture())));
-        expect(refresh(/^Refresh(ing)? analysis/).textContent).toBe('Refresh analysis');
+        expect(refresh(/^Refresh(ing…)?$/).textContent).toBe('Refresh');
         expect(status()).toBe('Up to date at 18:00:09: no changes since the last load');
         loader.mockResolvedValueOnce({ ...response(overviewFixture()), generation: 'g2' });
-        await act(async () => refresh(/^Refresh(ing)? analysis/).click());
+        await act(async () => refresh(/^Refresh(ing…)?$/).click());
         expect(status()).toBe('Analysis refreshed at 18:00:09');
         loader.mockRejectedValueOnce(new Error('Daemon stopped.'));
-        await act(async () => refresh(/^Refresh(ing)? analysis/).click());
+        await act(async () => refresh(/^Refresh(ing…)?$/).click());
         expect(status()).toBe('Refresh failed at 18:00:09: Daemon stopped.');
     });
 
@@ -672,7 +672,7 @@ describe('system architecture refresh feedback', () => {
         vi.setSystemTime(new Date(2026, 9, 4, 18, 1, 0));
         const loader = vi.fn<SystemArchitectureLoader>().mockResolvedValue(response(overviewFixture()));
         await render(loader, { view: 'behavior' });
-        const button = () => container.querySelector<HTMLButtonElement>('.behavior-heading .atlas-refresh button')!;
+        const button = () => container.querySelector<HTMLButtonElement>('.arch-tab-heading .atlas-refresh button')!;
         expect(button()?.textContent).toBe('Refresh');
         let finish!: (value: SystemArchitectureResponse) => void;
         loader.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -680,6 +680,6 @@ describe('system architecture refresh feedback', () => {
         expect(button().textContent).toBe('Refreshing…');
         await act(async () => finish(response(overviewFixture())));
         expect(button().textContent).toBe('Refresh');
-        expect(container.querySelector('.behavior-heading [role="status"]')?.textContent).toBe('Up to date at 18:01:00: no changes since the last load');
+        expect(container.querySelector('.arch-tab-heading [role="status"]')?.textContent).toBe('Up to date at 18:01:00: no changes since the last load');
     });
 });

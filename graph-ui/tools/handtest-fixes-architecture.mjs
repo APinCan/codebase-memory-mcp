@@ -215,7 +215,7 @@ async function behaviorState(page) {
     return page.evaluate(() => {
         const select = document.querySelector('select[aria-label="Behavior entry point"]');
         const scene = document.querySelector('.system-scene');
-        return { heading: document.querySelector('.behavior-heading h2')?.textContent?.trim() ?? '',
+        return { heading: document.querySelector('.arch-tab-heading h2')?.textContent?.trim() ?? '',
             value: select?.value ?? null, selected: select?.selectedOptions[0]?.textContent?.trim() ?? '',
             navigation: document.querySelector('.behavior-navigation')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
             pages: document.querySelector('nav[aria-label="Direct call pages"]')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
@@ -230,7 +230,7 @@ async function k18(page) {
     await open(page, PROJECT);
     await shot(page, 'K18', 'architecture-geoeffnet', 'Architecture fuer django-demo, vor dem Wechsel nach Behavior');
     await series(page, 'K18', 'behavior', () => tab(page, 'behavior').click(), 'Behavior angeklickt');
-    await page.waitForFunction(() => /What can .+ call\?/i.test(document.querySelector('.behavior-heading h2')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+    await page.waitForFunction(() => /What can .+ call\?/i.test(document.querySelector('.arch-tab-heading h2')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
     await wait(1500);
     const state = await behaviorState(page);
     await shot(page, 'K18', 'behavior-fertig', 'Ueberschrift und Auswahlfeld nebeneinander');
@@ -483,7 +483,7 @@ async function k21(page) {
     await shot(page, 'K21', 'behavior-start', 'Behavior mit der automatisch gewaehlten Operation');
     let chosen = null;
     await series(page, 'K21', 'handle-loaddata', async () => { chosen = await selectEntry(page, /^handle · django\/core\/management\/commands\/loaddata\.py$/); }, 'handle · loaddata.py gewaehlt');
-    await page.waitForFunction(() => /What can handle call\?/i.test(document.querySelector('.behavior-heading h2')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
+    await page.waitForFunction(() => /What can handle call\?/i.test(document.querySelector('.arch-tab-heading h2')?.textContent ?? ''), null, { timeout: 30000 }).catch(() => {});
     await wait(2500);
     const measured = await journeyLabels(page);
     await shot(page, 'K21', 'handle-loaddata-fertig', 'Alle Aufruf-Kaesten mit Namen');
@@ -514,7 +514,7 @@ async function k25(page) {
     await page.waitForFunction((name) => new URLSearchParams(location.search).get('project') === name || document.querySelector('.atlas-shell details summary')?.textContent?.includes(name), CONTROL, { timeout: 30000 }).catch(() => {});
     await wait(1500);
     if (await tab(page, 'behavior').getAttribute('aria-selected') !== 'true') await tab(page, 'behavior').click();
-    await page.waitForFunction(() => /What can main call\?/i.test(document.querySelector('.behavior-heading h2')?.textContent ?? ''), null, { timeout: 40000 }).catch(() => {});
+    await page.waitForFunction(() => /What can main call\?/i.test(document.querySelector('.arch-tab-heading h2')?.textContent ?? ''), null, { timeout: 40000 }).catch(() => {});
     await sceneSettled(page, '.system-scene-node-label', 40000);
     const first = await journeyLabels(page);
     await shot(page, 'K25', 'seite-1', 'Erste Seite der direkten Aufrufe von main');

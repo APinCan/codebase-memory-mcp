@@ -50,6 +50,22 @@
 .atlas-arch-tabrow > .atlas-arch-tabs { flex: 1 1 auto; min-width: 0; border-bottom: 0; margin-bottom: 0; }
 .atlas-arch-context { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
 .atlas-arch-context > span { max-width: min(32rem, 70vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--atlas-dim); }
+/*
+ * The first line of every Architecture tab (ArchitectureHeading.tsx): title and a one-line note on the left,
+ * Refresh, 3D, Plan and Fit map on the right. The title wins the room: the note is cut first, then the title.
+ */
+.atlas-architecture .arch-tab-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; min-height: 36px; margin-bottom: 12px; }
+/* The heading keeps the same room below it in every tab, also above a map card that has its own margin. */
+.atlas-architecture .arch-tab-heading + .spatial-architecture { margin-top: 0; }
+.arch-tab-title { display: flex; align-items: baseline; gap: 14px; min-width: 0; flex: 1; }
+.atlas-architecture .arch-tab-title h2 { flex: 0 1 auto; min-width: 0; font-size: 19px; font-weight: 550; letter-spacing: -.035em; text-transform: none; color: var(--atlas-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.atlas-architecture .arch-tab-title p { flex: 1 1 0; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arch-tab-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.arch-tab-camera { display: flex; gap: 4px; margin: 0 6px 0 10px; }
+.atlas-architecture .arch-tab-heading button { color: var(--arch-text); border: 1px solid var(--arch-line); border-radius: 5px; background: var(--arch-panel-raised); padding: 7px 10px; font: inherit; font-size: 12px; line-height: 1.2; cursor: pointer; }
+.atlas-architecture .arch-tab-heading button:hover, .atlas-architecture .arch-tab-heading button[aria-pressed=true] { color: #85f0c3; background: #17332e; border-color: #449e7b; }
+.atlas-architecture .arch-tab-heading button:focus-visible { outline: 2px solid var(--atlas-cyan); outline-offset: 3px; }
+@media (max-width: 1050px) { .atlas-architecture .arch-tab-heading { flex-wrap: wrap; } }
 .atlas-arch-history { display: flex; align-items: center; gap: 2px; flex: none; position: relative; }
 .atlas-architecture .atlas-arch-history > button, .atlas-arch-recent > summary {
     display: grid; place-items: center; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--atlas-dim);

@@ -1,3 +1,6 @@
+/** The idle and busy words of every Refresh button in Architecture. */
+const refreshButton = { idle: 'Refresh', busy: 'Refreshing…' };
+
 /** Domain copy stays beside the workspace, like the other exploration panels. */
 export const architectureText = {
     title: 'Architecture',
@@ -119,14 +122,19 @@ export const architectureText = {
         line: (place: string, line: number) => `${place}:${line}`,
         ordinal: (index: number, count: number) => ` (${index} of ${count})`,
     },
-    /** The camera button of the maps: back to the whole map. */
+    /** The 3D and Plan buttons at the right of every tab heading (ArchitectureHeading.tsx). */
+    mapCamera: 'Map camera',
+    /** The camera button of the maps: back to the whole map. The same name in every tab. */
     fitMap: 'Fit map',
-    /** Each Refresh button says what it did (hand test 2026-10-04, A3): busy while it runs, then when (shared words in ui/refresh/strings.ts). */
+    /**
+     * Each Refresh button says what it did (hand test 2026-10-04, A3): busy while it runs, then when (shared words in ui/refresh/strings.ts).
+     * The button has the same name in every tab; only the message after it says what was read again.
+     */
     refreshFeedback: {
-        routes: { idle: 'Refresh connections', busy: 'Refreshing connections…', done: (time: string) => `Connections refreshed at ${time}` },
-        services: { idle: 'Refresh', busy: 'Refreshing…', done: (time: string) => `Service map refreshed at ${time}` },
-        structure: { idle: 'Refresh analysis', busy: 'Refreshing analysis…', done: (time: string) => `Analysis refreshed at ${time}` },
-        behavior: { idle: 'Refresh', busy: 'Refreshing…', done: (time: string) => `Journey refreshed at ${time}` },
+        routes: { ...refreshButton, done: (time: string) => `Connections refreshed at ${time}` },
+        services: { ...refreshButton, done: (time: string) => `Service map refreshed at ${time}` },
+        structure: { ...refreshButton, done: (time: string) => `Analysis refreshed at ${time}` },
+        behavior: { ...refreshButton, done: (time: string) => `Journey refreshed at ${time}` },
     },
 };
 

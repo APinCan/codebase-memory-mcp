@@ -94,11 +94,11 @@ async function state(page) {
             routeChips: root.querySelectorAll('button.architecture-node-label[data-node-id^="route"]').length,
             focus: systemLabels.filter((element) => element.dataset.focus === 'true' && element.dataset.presentation === 'system').map((element) => text(element.querySelector('strong'))),
             expanded: systemLabels.filter((element) => element.dataset.expanded === 'true').map((element) => text(element.querySelector('strong'))),
-            heading: text(root.querySelector('.behavior-heading h2')),
+            heading: text(root.querySelector('.arch-tab-heading h2')),
             start: select ? text(select.selectedOptions[0]) : null,
             destination: destination ? text(destination.selectedOptions[0]) : null,
-            systemCamera: text(root.querySelector('[aria-label="System camera"] button[aria-pressed="true"]')),
-            behaviorCamera: text(root.querySelector('[aria-label="Behavior camera"] button[aria-pressed="true"]')),
+            systemCamera: text(root.querySelector('[aria-label="Map camera"] button[aria-pressed="true"]')),
+            behaviorCamera: text(root.querySelector('[aria-label="Map camera"] button[aria-pressed="true"]')),
             chain: text(root.querySelector('[aria-label="Walk the call chain"] span')),
             path: paths.length ? paths.findIndex((element) => element.getAttribute('aria-pressed') === 'true') + 1 : null,
             /*
@@ -224,7 +224,7 @@ try {
 
     // 7. Behavior: der vorgeschlagene Start fuellt den Schritt, statt einen eigenen abzulegen
     await tab(page, 'behavior').click();
-    await page.waitForFunction(() => /What can .+ call\?/.test(document.querySelector('.behavior-heading h2')?.textContent ?? ''), null, { timeout: 180000 });
+    await page.waitForFunction(() => /What can .+ call\?/.test(document.querySelector('.arch-tab-heading h2')?.textContent ?? ''), null, { timeout: 180000 });
     measured = await record('behavior', 'Behavior mit dem vorgeschlagenen Start main', { view: 'behavior', heading: 'What can main call?' }, 'Behavior · main');
     check('C7', 'Der automatische Start main ist kein eigener Schritt (Zurueck fuehrt zur System structure)',
         measured?.back?.title === `Back to System structure · ${group.name} · 1 group open (Alt+Left)`, { back: measured?.back, position: measured?.position });
@@ -234,7 +234,7 @@ try {
     const options = await select.locator('option').allTextContents();
     const index = options.findIndex((option) => /^handle · .*loaddata\.py$/.test(option.trim()));
     await select.selectOption({ index });
-    await page.waitForFunction(() => document.querySelector('.behavior-heading h2')?.textContent === 'What can handle call?', null, { timeout: 180000 });
+    await page.waitForFunction(() => document.querySelector('.arch-tab-heading h2')?.textContent === 'What can handle call?', null, { timeout: 180000 });
     await page.waitForFunction(() => document.querySelectorAll('.atlas-architecture .system-scene-node-label[data-node-id^="journey-choice:"]').length > 1, null, { timeout: 120000 });
     measured = await record('handle', `Start ${options[index]?.trim()}`, { view: 'behavior', heading: 'What can handle call?', start: /^handle · .*loaddata\.py$/ }, 'Behavior · handle');
 
@@ -272,7 +272,7 @@ try {
     }
 
     // Alt+Links und Alt+Rechts
-    await page.locator('.atlas-architecture .behavior-heading h2').click();
+    await page.locator('.atlas-architecture .arch-tab-heading h2').click();
     await page.keyboard.press('Alt+ArrowLeft');
     measured = await settle(page, { ...steps[last - 1].expected, position: `${last}/${last + 1}` });
     check('K-left', 'Alt+Links geht einen Schritt zurueck', matches(measured, { ...steps[last - 1].expected, position: `${last}/${last + 1}` }).length === 0, measured);
@@ -342,7 +342,7 @@ try {
     await tab(page, 'structure').click();
     await page.waitForFunction(() => document.querySelectorAll('.atlas-architecture .system-scene-node-label[data-kind="group"]').length > 0, null, { timeout: 180000 });
     measured = await settle(page, { view: 'structure', focus: [group.name], systemCamera: '3D' });
-    await page.locator('.atlas-architecture [aria-label="System camera"] button', { hasText: /^Plan$/ }).click();
+    await page.locator('.atlas-architecture [aria-label="Map camera"] button', { hasText: /^Plan$/ }).click();
     const structurePlan = { view: 'structure', systemCamera: 'Plan', focus: [group.name], inViewBack: 0, back: { disabled: false, title: `Back to ${structureLabel} (Alt+Left)` } };
     measured = await settle(page, structurePlan);
     check('S-plan', 'System structure: Plan ist ein eigener Schritt, Zurueck nennt die 3D-Ansicht', matches(measured, structurePlan).length === 0, { misses: matches(measured, structurePlan), measured });
@@ -364,11 +364,11 @@ try {
 
     // Behavior: Pfad, Operation in der Aufrufkette und Plan oder 3D gehoeren zum Eintrag
     await tab(page, 'behavior').click();
-    await page.waitForFunction(() => /What can .+ call\?/.test(document.querySelector('.behavior-heading h2')?.textContent ?? ''), null, { timeout: 180000 });
+    await page.waitForFunction(() => /What can .+ call\?/.test(document.querySelector('.arch-tab-heading h2')?.textContent ?? ''), null, { timeout: 180000 });
     await page.waitForFunction(() => [...document.querySelectorAll('select[aria-label="Behavior entry point"] option')].some((option) => /^handle · .*loaddata\.py$/.test(option.textContent.trim())), null, { timeout: 180000 });
     const startOptions = await select.locator('option').allTextContents();
     await select.selectOption({ index: startOptions.findIndex((option) => /^handle · .*loaddata\.py$/.test(option.trim())) });
-    await page.waitForFunction(() => document.querySelector('.behavior-heading h2')?.textContent === 'What can handle call?', null, { timeout: 180000 });
+    await page.waitForFunction(() => document.querySelector('.arch-tab-heading h2')?.textContent === 'What can handle call?', null, { timeout: 180000 });
     await page.waitForFunction(() => document.querySelectorAll('.atlas-architecture select[aria-label="Behavior destination"] option').length > 1, null, { timeout: 180000 });
     const destination = page.locator('.atlas-architecture select[aria-label="Behavior destination"]');
     const destinations = await destination.locator('option').evaluateAll((elements) => elements.map((element) => ({ value: element.value, text: element.textContent?.trim() ?? '' })));
@@ -396,7 +396,7 @@ try {
         pathLabel = `${reachLabel} · Path 2`;
         await shot(page, 'behavior-pfad-2', `Behavior: Pfad 2; Zurueck nennt ${reachLabel}`, measured);
     }
-    await page.locator('.atlas-architecture [aria-label="Behavior camera"] button', { hasText: /^Plan$/ }).click();
+    await page.locator('.atlas-architecture [aria-label="Map camera"] button', { hasText: /^Plan$/ }).click();
     const behaviorPlan = { view: 'behavior', behaviorCamera: 'Plan', inViewBack: 0, back: { disabled: false, title: `Back to ${pathLabel} (Alt+Left)` } };
     measured = await settle(page, behaviorPlan);
     check('J-plan', 'Behavior: Plan ist ein eigener Schritt', matches(measured, behaviorPlan).length === 0, { misses: matches(measured, behaviorPlan), measured });

@@ -1,18 +1,12 @@
 .spatial-architecture { --spatial-line: var(--arch-line, #27443e); --spatial-muted: var(--arch-muted, #91ada7); margin: 12px 0 16px; border: 1px solid var(--spatial-line); border-radius: 14px; background: var(--arch-panel); overflow: hidden; color: var(--arch-text);
     /* The map fills the window height minus what sits above and below it (header, tabs, toolbar, status bar). */
     --spatial-map-height: max(380px, calc(100dvh - 330px)); }
-.spatial-heading { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:12px 20px; }
-/* Title and one-line hint side by side; the hint is cut with an ellipsis and keeps its full text as a tooltip. */
-.spatial-title { display:flex; align-items:baseline; gap:14px; min-width:0; flex:1; }
 .spatial-eyebrow { color:#6be7ba; font: 11px/1.5 var(--atlas-mono, monospace); text-transform:uppercase; letter-spacing: .14em; }
-.atlas-architecture .spatial-heading h2 { margin:0; font-size:19px; white-space:nowrap; font-weight:550; letter-spacing:-.035em; text-transform:none; }
-.spatial-heading p { margin:0; min-width:0; font-size:12px; line-height:1.5; color:var(--spatial-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .spatial-architecture button, .spatial-architecture select { color:inherit; border:1px solid var(--spatial-line); border-radius:5px; background:var(--arch-panel-raised); padding:7px 10px; font:inherit; font-size:12px; cursor:pointer; }
 .spatial-architecture button:hover, .spatial-architecture button[aria-pressed=true] { color:#85f0c3; background:#17332e; border-color:#449e7b; }
 .spatial-architecture button:focus-visible, .spatial-architecture select:focus-visible, .spatial-architecture summary:focus-visible { outline:2px solid var(--atlas-cyan); outline-offset:3px; }
 .spatial-architecture button:disabled { opacity:.5; cursor:default; }
-.spatial-camera-controls { display:flex; gap:4px; flex-shrink:0; }
-.spatial-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:9px 20px; border-block:1px solid var(--spatial-line); }
+.spatial-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:9px 20px; border-bottom:1px solid var(--spatial-line); }
 .spatial-controls nav, .spatial-controls label, .spatial-relations { display:flex; gap:7px; align-items:center; font-size:12px; }
 .spatial-controls nav { min-width:0; flex-wrap:wrap; }
 .spatial-controls select { max-width:min(48vw,500px); }
@@ -92,8 +86,8 @@
 .spatial-inventory-list article > button:last-child { margin-top:8px; font-size:10px; padding:4px 7px; }
 .spatial-file-inventory > button { margin-top:10px; }
 .spatial-unavailable { display:flex; align-items:center; justify-content:center; min-height:480px; padding:30px; text-align:center; color:var(--spatial-muted); font-size:14px; line-height:1.7; }
-@media(max-width:1050px) { .spatial-map-layout { grid-template-columns:minmax(0,1fr) 250px; } .spatial-heading { flex-wrap:wrap; } }
-@media(max-width:760px) { .spatial-map-layout { display:block; } .spatial-map { height:480px; } .spatial-inspector { max-height:360px; border-left:0; border-top:1px solid var(--spatial-line); } .spatial-heading { padding:18px; } .spatial-controls select { max-width:65vw; } }
+@media(max-width:1050px) { .spatial-map-layout { grid-template-columns:minmax(0,1fr) 250px; } }
+@media(max-width:760px) { .spatial-map-layout { display:block; } .spatial-map { height:480px; } .spatial-inspector { max-height:360px; border-left:0; border-top:1px solid var(--spatial-line); } .spatial-controls select { max-width:65vw; } }
 
 /* Keep the visual canvas primary; inventories and provenance are deliberate drill-downs. */
 .spatial-map-details { border-top:1px solid var(--spatial-line); padding:0 20px 12px; }

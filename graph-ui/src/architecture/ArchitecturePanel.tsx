@@ -190,10 +190,14 @@ function ArchitectureWorkspace({ projectName, projectLabel, overview, loading = 
     // Only the Routes view offers the filter, so no other view may receive a stale one.
     const filter = place.view === 'routes' ? navigation.filter : '';
     const historyControls = <HistoryControls history={navigation.history} place={place} onGo={navigation.go} onJump={navigation.jump} />;
+    // The Routes filter sits in the first row of the map, after the location, like the scope of the other tabs.
+    const routesFilter = <label className="atlas-arch-filter">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="m10 10 4 4" stroke="currentColor" strokeWidth="1.4" /></svg>
+        <input aria-label={text.filter} placeholder={text.filterPlaceholder} type="search" value={navigation.filter} onChange={event => navigation.type(event.target.value)} /></label>;
     const spatialProps = !systemView && ready && data && graph ? {
         project: projectName, projectLabel, generation: graphGeneration, graph, overview: data,
         view: place.view === 'dependencies' || place.view === 'structure' || place.view === 'behavior' ? 'overview' as const : place.view,
-        filter, onFilter: openRouteGroup, active, graphNote, coverage, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, navigation: historyControls,
+        filter, onFilter: openRouteGroup, scopeTools: place.view === 'routes' ? routesFilter : undefined, active, graphNote, coverage, onSelect, onClearSelection, onSelectionEvidence, selectionPanel, onNavigate, navigation: historyControls,
         onView: (view: ArchitectureView) => { onSelectionEvidence?.(undefined); setView(view); }, place: place.spatial, onPlace: changeSpatial,
     } : undefined;
     // Every scene below draws with the same palette; the DOM reads it as CSS variables.
@@ -213,9 +217,6 @@ function ArchitectureWorkspace({ projectName, projectLabel, overview, loading = 
                 {onRefresh && <button className="atlas-arch-action" onClick={onRefresh}>{text.retry}</button>}</div>
                 : !data ? <Empty>{text.unavailable}</Empty> : null)}
         {systemView && !projectName && <Empty>{text.chooseProject}</Empty>}
-        {spatialProps && place.view === 'routes' && <div className="atlas-arch-toolbar"><label className="atlas-arch-filter">
-            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="m10 10 4 4" stroke="currentColor" strokeWidth="1.4" /></svg>
-            <input aria-label={text.filter} placeholder={text.filterPlaceholder} type="search" value={navigation.filter} onChange={event => navigation.type(event.target.value)} /></label></div>}
         {spatialProps && (place.view === 'routes'
             ? <RoutesArchitecture {...spatialProps} perspective={place.routes} onPerspective={changePerspective} />
             : <SpatialArchitecture {...spatialProps} />)}

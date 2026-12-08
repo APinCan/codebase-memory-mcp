@@ -8,6 +8,7 @@ import type { SystemProjection, SystemSymbol } from './system-architecture-sourc
 import BehaviorSourceEvidence, { type BehaviorSourceSnapshot } from './BehaviorSourceEvidence';
 import { useSelectionEvidence, type SelectionEvidenceListener } from '../galaxy/selection-evidence';
 import { RefreshControl, type RefreshFeedback } from '../ui/refresh/refresh-feedback';
+import ArchitectureHeading from './ArchitectureHeading';
 import { operationChoices } from './operation-choices';
 import './behavior-journey.css';
 
@@ -169,10 +170,11 @@ export default function BehaviorJourney({ project, generation, data, entries, ta
         if (operation && operation.id !== entryId) request(operation, undefined, from ?? entry);
     }
     return <section className="system-architecture behavior-journey" aria-label="Behavior" data-testid="behavior-journey" aria-busy={pending}>
-        <header className="behavior-heading"><div><span className="system-eyebrow">Behavior · source-guided exploration</span>
-            <h2>{targetId !== undefined ? `${entry?.name ?? 'Operation'} → ${selectedTarget?.name ?? 'destination'}` : `What can ${entry?.name ?? 'this operation'} call?`}</h2>
-            <p>{path ? 'Follow one recorded call chain across the parts it touches.' : 'Choose a starting operation. Explore its calls, or follow a path to a destination.'}</p></div>
-            <RefreshControl labels={text.refreshFeedback.behavior} feedback={refresh} onRefresh={onRefresh} /></header>
+        {/* The same heading line as every Architecture tab: the question as the title, a one-line hint, then Refresh, 3D, Plan and Fit map. */}
+        <ArchitectureHeading title={targetId !== undefined ? `${entry?.name ?? 'Operation'} → ${selectedTarget?.name ?? 'destination'}` : `What can ${entry?.name ?? 'this operation'} call?`}
+            note={path ? 'Follow one recorded call chain across the parts it touches.' : 'Choose a starting operation. Explore its calls, or follow a path to a destination.'}
+            planar={planar} onPlanar={value => changePlace({ planar: value })} onFit={() => setResetKey(value => value + 1)}
+            refresh={<RefreshControl labels={text.refreshFeedback.behavior} feedback={refresh} onRefresh={onRefresh} />} />
         <div className="behavior-requests">
             {navigation}
             {/*
@@ -204,9 +206,7 @@ export default function BehaviorJourney({ project, generation, data, entries, ta
             {journey.paths.length > 1 && <div className="behavior-paths" role="group" aria-label="Indexed paths">{journey.paths.map((item, index) => <button key={index} aria-pressed={pathIndex === index} onClick={() => { changePlace({ path: index, step: 0 }); setSelection(undefined); }}>
                 Path {index + 1}<small>{item.edges.length} hops{new Set(item.nodes.map(node => node.id)).size < item.nodes.length ? ' · revisits a symbol' : ''}</small></button>)}</div>}
             <div className="behavior-stage"><div className="behavior-visual" ref={visual}>
-                <div className="behavior-visual-toolbar"><span>{path ? 'CALL CHAIN →' : 'DIRECT CALLS · UNORDERED'}</span>
-                    <div className="system-view-switch" role="group" aria-label="Behavior camera"><button aria-pressed={!planar} onClick={() => changePlace({ planar: false })}>3D</button><button aria-pressed={planar} onClick={() => changePlace({ planar: true })}>Plan</button></div>
-                    <button onClick={() => setResetKey(value => value + 1)}>Fit</button></div>
+                <div className="behavior-visual-toolbar"><span>{path ? 'CALL CHAIN →' : 'DIRECT CALLS · UNORDERED'}</span></div>
                 <div className="system-map behavior-map">
                     {scene.nodes.length ? <Suspense fallback={<div className="behavior-loading">Preparing the journey…</div>}><Scene model={scene}
                         selectedNode={selectedEdge ? undefined : selectedNode?.id} selectedEdge={selectedEdge?.id}
