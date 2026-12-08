@@ -80,6 +80,7 @@ import type {
 } from '../core/semantic-ir';
 
 import { isLibraryFunction } from '../core/library-functions';
+import { isGeneratedFile } from '../core/generated-code';
 import { EngineError, EngineUnavailableError } from './engine-errors';
 import { RpcIntelligenceClient } from './rpc-client';
 import { isAmbiguousPath, toBoolean, toOptionalNumber } from './rpc-schemas';
@@ -2159,10 +2160,11 @@ export function hotspotScore(hotspot: ArchitectureHotspot): number {
 /**
  * The ranked list, cut after `limit` of the project's own symbols.
  *
- * Library functions (strcmp, len) do not take one of those places: the map
- * hides them unless asked, and twenty hotspots should still be twenty of the
- * project's own. The library ones ranked among them stay in their place, so
- * the checkbox that shows them puts them where they rank.
+ * Library functions (strcmp, len) and generated code (a tree-sitter parser.c)
+ * do not take one of those places: the map hides them unless asked, and twenty
+ * hotspots should still be twenty of the project's own. The hidden ones ranked
+ * among them stay in their place, so the checkbox that shows them puts them
+ * where they rank.
  */
 export function withinProjectLimit(ranked: ArchitectureHotspot[], limit: number): ArchitectureHotspot[] {
     const kept: ArchitectureHotspot[] = [];
@@ -2170,7 +2172,7 @@ export function withinProjectLimit(ranked: ArchitectureHotspot[], limit: number)
     for (const hotspot of ranked) {
         if (own === limit) break;
         kept.push(hotspot);
-        if (!isLibraryFunction(hotspot.name, hotspot.filePath, hotspot.label)) own++;
+        if (!isLibraryFunction(hotspot.name, hotspot.filePath, hotspot.label) && !isGeneratedFile(hotspot.filePath)) own++;
     }
     return kept;
 }

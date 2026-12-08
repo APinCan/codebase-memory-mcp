@@ -1,7 +1,7 @@
 import { Component, Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PlaceChange, SpatialPlace } from './architecture-history';
 import { useLiftedPlace, useOnIdentityChange } from './lifted-place';
-import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
+import type { ArchitectureHotspot, ArchitectureOverviewDto } from '../core/intelligence-provider';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import { graphNodeEvidence, useSelectionEvidence, type SelectionEvidenceListener } from '../galaxy/selection-evidence';
 import { ArchitectureScene } from './ArchitectureScene';
@@ -21,6 +21,7 @@ import { useViewPreferences } from '../settings/view-preferences';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
 import ArchitectureHeading from './ArchitectureHeading';
 import { isLibraryFunction } from '../core/library-functions';
+import { isGeneratedFile } from '../core/generated-code';
 import './spatial-architecture.css';
 
 interface Props {
@@ -59,6 +60,10 @@ const viewNotes: Record<SemanticView, string> = {
     hotspots: 'Inspect ranked symbols and their connections. Gravity wells grow with static fan-in; select a finding to read its measured signals.',
 };
 const relationKinds = ['CALLS', 'IMPORTS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'DATA_FLOWS'];
+/** A library function (strcmp, len): called from everywhere, changed by nobody in the project. */
+const isLibraryHotspot = (finding: ArchitectureHotspot) => isLibraryFunction(finding.name, finding.filePath, finding.label);
+/** Generated code (a tree-sitter parser.c): written by a tool, so there is nothing in it to review. */
+const isGeneratedHotspot = (finding: ArchitectureHotspot) => isGeneratedFile(finding.filePath);
 const compact = (lines: number) => Intl.NumberFormat('en', { notation: 'compact' }).format(lines);
 /** "1, then +1 at 100 · 300 · 1K · 3K · 10K · 30K … lines": the first steps of FLOOR_STEPS. */
 const floorStepsText = `1, then +1 at ${FLOOR_STEPS.slice(0, 6).map(compact).join(' · ')} … lines`;
@@ -161,6 +166,8 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     /* Library functions (strcmp, len) are hidden from the hotspots unless asked for: they are called from everywhere,
        so they top the ranking without saying anything about the project. The overview's hotspot marks follow the same choice. */
     const [includeLibrary, setIncludeLibrary] = useState(false);
+    // Generated code (a tree-sitter parser.c) is hidden the same way, with its own checkbox.
+    const [includeGenerated, setIncludeGenerated] = useState(false);
     // A reindex clears the hotspot area; a view that mounts again keeps the place it is handed.
     useOnIdentityChange(`${project}:${generation ?? ''}`, () => { if (place.hotspotArea) changePlace({ hotspotArea: undefined }, true); });
     const routeBase = `${project}:${generation ?? ''}`;
@@ -191,9 +198,10 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const routesChecking = view === 'routes' && !routeSnapshot && !(routeReading?.key === routeKey && routeReading.error);
     const knownFiles = useMemo(() => [...new Set([...overview.files, ...[...(coverage?.records.values() ?? [])].filter(record => record.kind === 'file').map(record => record.path)])], [overview.files, coverage]);
     const catalog = useMemo(() => collectSourceMetrics(graph, knownFiles), [graph, knownFiles]);
-    const libraryHotspots = useMemo(() => overview.hotspots.filter(finding => isLibraryFunction(finding.name, finding.filePath, finding.label)).length, [overview.hotspots]);
-    const hotspotCatalog = useMemo(() => collectHotspots(includeLibrary ? overview.hotspots
-        : overview.hotspots.filter(finding => !isLibraryFunction(finding.name, finding.filePath, finding.label)), graph), [overview.hotspots, graph, includeLibrary]);
+    const libraryHotspots = useMemo(() => overview.hotspots.filter(isLibraryHotspot).length, [overview.hotspots]);
+    const generatedHotspots = useMemo(() => overview.hotspots.filter(isGeneratedHotspot).length, [overview.hotspots]);
+    const hotspotCatalog = useMemo(() => collectHotspots(overview.hotspots.filter(finding =>
+        (includeLibrary || !isLibraryHotspot(finding)) && (includeGenerated || !isGeneratedHotspot(finding))), graph), [overview.hotspots, graph, includeLibrary, includeGenerated]);
     const visibleFiles = useMemo(() => fileVisibility === 'all' || !['overview', 'dependencies'].includes(view) ? undefined : new Set([...catalog.files.values()]
         .filter(file => fileVisibility === 'connected' ? file.connection === 'connected' : file.connection !== 'connected').map(file => file.path)), [catalog, fileVisibility, view]);
     const inventoryFiles = useMemo(() => [...catalog.files.values()].filter(file => !visibleFiles || visibleFiles.has(file.path))
@@ -315,6 +323,8 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
             </select></label><label>Call depth <select aria-label="Call depth" value={depth} onChange={event => setDepth(Number(event.target.value))}>{[1, 2, 3, 4].map(value => <option key={value}>{value}</option>)}</select></label></>}
             {view === 'hotspots' && libraryHotspots > 0 && <label className="spatial-gravity-toggle" title={text.libraryFunctionsHint}><input type="checkbox" checked={includeLibrary}
                 onChange={event => { setIncludeLibrary(event.target.checked); setSelection(undefined); }} />{text.includeLibraryFunctions(includeLibrary ? 0 : libraryHotspots)}</label>}
+            {view === 'hotspots' && generatedHotspots > 0 && <label className="spatial-gravity-toggle" title={text.generatedCodeHint}><input type="checkbox" checked={includeGenerated}
+                onChange={event => { setIncludeGenerated(event.target.checked); setSelection(undefined); }} />{text.includeGeneratedCode(includeGenerated ? 0 : generatedHotspots)}</label>}
             {view === 'routes' && <label className="spatial-gravity-toggle"><input type="checkbox" checked={includeTestRoutes} onChange={event => { setIncludeTestRoutes(event.target.checked); setSelection(undefined); }} />{routesChecking ? text.includeTestRoutesChecking : text.includeTestRoutes(model.hiddenRoutes ?? 0)}</label>}
             {filePath && (view === 'overview' || view === 'dependencies') && <button onClick={() => onNavigate(filePath, 1)}>Read this file</button>}
             {(view === 'overview' || view === 'dependencies') && <div className="spatial-relations" role="group" aria-label="Relationship types">

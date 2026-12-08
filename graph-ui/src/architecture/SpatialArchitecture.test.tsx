@@ -197,6 +197,23 @@ it('hides library functions from the hotspots until the checkbox shows them', as
     expect(toggle().textContent).toBe('Include library functions');
 });
 
+it('remaining improvement 6: hides generated code from the hotspots until its own checkbox shows it', async () => {
+    const lexer: GraphNode = { ...node, id: 4, name: 'ts_lex', qualified_name: 'sample.grammar.ts_lex', file_path: 'tools/tree-sitter-sample/src/parser.c' };
+    const input: GraphData = { nodes: [node, lexer], edges: [], total_nodes: 2 };
+    const data = { ...overview, hotspots: [{ name: 'ts_lex', qualifiedName: lexer.qualified_name, filePath: lexer.file_path, complexity: 900 },
+        { name: 'start', qualifiedName: node.qualified_name, fanIn: 10 }] };
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={input} overview={data} view="hotspots" filter="" active onNavigate={vi.fn()} onView={vi.fn()} />));
+    const scene = () => host.querySelector('[data-testid="scene"]')?.textContent;
+    const label = (words: string) => [...host.querySelectorAll('label')].find(item => item.textContent?.startsWith(words));
+    expect(scene()).toContain('start');
+    expect(scene()).not.toContain('ts_lex');
+    expect(label('Include generated code')!.textContent).toBe('Include generated code (1 hidden)');
+    // No library function among these hotspots, so that checkbox stays away.
+    expect(label('Include library functions')).toBeUndefined();
+    await act(async () => label('Include generated code')!.querySelector('input')!.click());
+    expect(scene()).toContain('ts_lex');
+});
+
 it('focuses an aggregated hotspot area and restores all areas on empty background', async () => {
     const other: GraphNode = { ...node, id: 2, name: 'save', qualified_name: 'sample.save', file_path: 'src/store/save.ts' };
     const input: GraphData = { nodes: [node, other], edges: [{ source: 1, target: 2, type: 'CALLS' }], total_nodes: 2 };

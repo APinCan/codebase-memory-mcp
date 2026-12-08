@@ -15,6 +15,11 @@ it('round 2, item 6: library functions do not take a place among the hotspots, a
     expect(withinProjectLimit(ranked, 10).map(hotspot => hotspot.name)).toEqual(['strcmp', 'a', 'strlen', 'b', 'c', 'memset']);
 });
 
+it('remaining improvement 6: generated code does not take a place among the hotspots either', () => {
+    const generated: ArchitectureHotspot = { name: 'ts_lex', filePath: 'tools/tree-sitter-arkts/src/parser.c', complexity: 900 };
+    expect(withinProjectLimit([generated, own('a'), own('b'), own('c')], 2).map(hotspot => hotspot.name)).toEqual(['ts_lex', 'a', 'b']);
+});
+
 /** The ten columns of a hotspot reading: name, qualified name, file, line, then the readings. */
 const HOTSPOT_COLUMNS = [...COLUMNS.hotspots];
 const reading = (name: string, file: string) => [name, `${RECORDED_PROJECT}.${name}`, file, '"3"', '"1"', '"0"', '"0"', '"0"', '"0"', 'false'];
