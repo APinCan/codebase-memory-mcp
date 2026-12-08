@@ -1946,6 +1946,11 @@ static bool func_is_static(TSNode func_node) {
     return false;
 }
 
+/* A C-family function marked `static`: internal linkage, visible in its own file only. */
+bool cbm_c_family_is_static(CBMLanguage lang, TSNode func_node) {
+    return c_family_variant_lang(lang) && !ts_node_is_null(func_node) && func_is_static(func_node);
+}
+
 const char *cbm_platform_neutral_qn(CBMArena *a, CBMLanguage lang, const char *project,
                                     const char *rel_path, const char *name, const char *qn,
                                     TSNode func_node) {

@@ -9088,7 +9088,7 @@ static int arch_hotspots(cbm_store_t *s, const char *project, const char *path,
     char like[CBM_SZ_512];
     bool scoped = arch_path_prepare(path, norm, sizeof(norm), like, sizeof(like));
     char sqlbuf[ST_SQL_BUF];
-    const char *base = "SELECT n.name, n.qualified_name, COUNT(*) as fan_in "
+    const char *base = "SELECT n.name, n.qualified_name, COUNT(*) as fan_in, n.file_path, n.label "
                        "FROM nodes n JOIN edges e ON e.target_id = n.id AND e.type = 'CALLS' "
                        "WHERE n.project=?1 AND n.label IN ('Function', 'Method') "
                        "AND (json_extract(n.properties, '$.is_test') IS NULL OR "
@@ -9124,6 +9124,8 @@ static int arch_hotspots(cbm_store_t *s, const char *project, const char *path,
         arr[n].name = heap_strdup((const char *)sqlite3_column_text(stmt, 0));
         arr[n].qualified_name = heap_strdup((const char *)sqlite3_column_text(stmt, SKIP_ONE));
         arr[n].fan_in = sqlite3_column_int(stmt, CBM_SZ_2);
+        arr[n].file_path = heap_strdup((const char *)sqlite3_column_text(stmt, ST_COL_3));
+        arr[n].label = heap_strdup((const char *)sqlite3_column_text(stmt, ST_COL_4));
         n++;
     }
     if (scan_rc23 != SQLITE_DONE) { /* SCANCHK:23:stmt */
@@ -10932,6 +10934,8 @@ void cbm_store_architecture_free(cbm_architecture_info_t *out) {
     for (int i = 0; i < out->hotspot_count; i++) {
         safe_str_free(&out->hotspots[i].name);
         safe_str_free(&out->hotspots[i].qualified_name);
+        safe_str_free(&out->hotspots[i].file_path);
+        safe_str_free(&out->hotspots[i].label);
     }
     free(out->hotspots);
     for (int i = 0; i < out->boundary_count; i++) {

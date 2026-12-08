@@ -895,6 +895,10 @@ static void ap_declaration_evidence(yyjson_mut_doc *doc, ap_context *c, int inde
     if (ap_bounded_string(returns, AP_VALUE_BYTES) &&
         ap_evidence_admit(c, ap_evidence_string_cost(returns)))
         yyjson_mut_obj_add_val(doc, value, "return_type", yyjson_val_mut_copy(doc, returns));
+    /* C family: a static function is the project's own helper even with a C library name
+     * (link, time); the GUI's library-function filter reads this. */
+    if (yyjson_is_true(yyjson_obj_get(properties, "is_static")) && ap_evidence_admit(c, 32))
+        yyjson_mut_obj_add_bool(doc, value, "is_static", true);
     yyjson_val *names = yyjson_obj_get(properties, "param_names"),
                *types = yyjson_obj_get(properties, "param_types"),
                *count = yyjson_obj_get(properties, "param_count");

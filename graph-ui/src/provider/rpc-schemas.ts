@@ -258,7 +258,7 @@ export interface ArchitectureResult {
         file_path?: string;
         line?: number;
     }[];
-    hotspots: { name: string; qualified_name?: string; file_path?: string; fan_in?: number }[];
+    hotspots: { name: string; qualified_name?: string; file_path?: string; label?: string; fan_in?: number }[];
     layers: { name?: string; layer?: string; reason?: string }[];
     boundaries: { from?: string; to?: string; call_count?: number }[];
     clusters: {
@@ -657,6 +657,7 @@ export function readArchitecture(value: unknown): ArchitectureResult {
                 name: toText(row['name']) ?? lastSegment(qualifiedName),
                 qualified_name: qualifiedName,
                 file_path: toText(row['file_path']) ?? toText(row['file']),
+                label: toText(row['label']),
                 fan_in: toOptionalNumber(row['fan_in']),
             };
         }),

@@ -35,3 +35,11 @@ it('round 2, item 6: a C++ method with a library name belongs to the project', (
     // Made-up built-in files stay the library whatever the label: Python's list.append is a Method.
     expect(isLibraryFunction('append', '<python-builtins>', 'Method')).toBe(true);
 });
+
+it('remaining improvement 8: a static C function with a library name is the project\'s own helper', () => {
+    // static: visible in its own file only, so it cannot be the library's link().
+    expect(isLibraryFunction('link', 'src/fs/links.c', 'Function', true)).toBe(false);
+    // global: it replaces the library's for the whole program, like the overrides in mem_override_libc.c.
+    expect(isLibraryFunction('link', 'src/fs/links.c', 'Function', false)).toBe(true);
+    expect(isLibraryFunction('link', 'src/fs/links.c', 'Function')).toBe(true);
+});

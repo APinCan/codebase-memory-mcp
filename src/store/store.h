@@ -1056,6 +1056,8 @@ typedef struct {
     const char *name;
     const char *qualified_name;
     int fan_in;
+    const char *file_path; /* where it is defined, so a reader can tell libc from project code */
+    const char *label;     /* "Function" or "Method" */
 } cbm_hotspot_t;
 
 typedef struct {

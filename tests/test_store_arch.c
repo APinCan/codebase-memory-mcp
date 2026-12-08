@@ -410,6 +410,11 @@ TEST(arch_hotspots) {
             found = true;
             ASSERT_TRUE(info.hotspots[i].fan_in >= 1);
         }
+        /* Every hotspot names its file and label, so a reader can tell libc from project code. */
+        ASSERT_NOT_NULL(info.hotspots[i].file_path);
+        ASSERT_TRUE(info.hotspots[i].file_path[0] != '\0');
+        ASSERT_TRUE(strcmp(info.hotspots[i].label, "Function") == 0 ||
+                    strcmp(info.hotspots[i].label, "Method") == 0);
     }
     /* May not be found with few edges — just log */
     (void)found;

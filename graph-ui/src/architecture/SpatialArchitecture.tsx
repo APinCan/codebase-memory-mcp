@@ -60,7 +60,7 @@ const viewNotes: Record<SemanticView, string> = {
 };
 const relationKinds = ['CALLS', 'IMPORTS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'DATA_FLOWS'];
 /** A library function (strcmp, len): called from everywhere, changed by nobody in the project. */
-const isLibraryHotspot = (finding: ArchitectureHotspot) => isLibraryFunction(finding.name, finding.filePath, finding.label);
+const isLibraryHotspot = (finding: ArchitectureHotspot) => isLibraryFunction(finding.name, finding.filePath, finding.label, finding.isStatic);
 /** Generated code (a tree-sitter parser.c): written by a tool, so there is nothing in it to review. */
 const isGeneratedHotspot = (finding: ArchitectureHotspot) => isGeneratedFile(finding.filePath);
 const compact = (lines: number) => Intl.NumberFormat('en', { notation: 'compact' }).format(lines);

@@ -8274,12 +8274,15 @@ static char *handle_get_architecture(cbm_mcp_server_t *srv, const char *args) {
             }
         }
         if (arch.hotspot_count > 0) {
-            static const char *const hcols[] = {"qn", "fan_in"};
-            cbm_tree_table_header(&sb, "hotspots", arch.hotspot_count, hcols, 2);
+            /* file and label: a reader can tell a libc override from the project's own code */
+            static const char *const hcols[] = {"qn", "fan_in", "file", "label"};
+            cbm_tree_table_header(&sb, "hotspots", arch.hotspot_count, hcols, 4);
             for (int i = 0; i < arch.hotspot_count; i++) {
                 cbm_tree_row_begin(&sb);
                 cbm_tree_cell_str(&sb, arch.hotspots[i].qualified_name, true);
                 cbm_tree_cell_int(&sb, arch.hotspots[i].fan_in, false);
+                cbm_tree_cell_str(&sb, arch.hotspots[i].file_path, false);
+                cbm_tree_cell_str(&sb, arch.hotspots[i].label, false);
                 cbm_tree_row_end(&sb);
             }
         }
@@ -8574,13 +8577,18 @@ static char *handle_get_architecture(cbm_mcp_server_t *srv, const char *args) {
     }
 
     if (arch.hotspot_count > 0) {
-        static const char *const hcols[] = {"qn", "fan_in"};
-        yyjson_mut_val *rows = arch_json_section(doc, root, "hotspots", hcols, 2);
+        /* file and label: a reader can tell a libc override from the project's own code */
+        static const char *const hcols[] = {"qn", "fan_in", "file", "label"};
+        yyjson_mut_val *rows = arch_json_section(doc, root, "hotspots", hcols, 4);
         for (int i = 0; i < arch.hotspot_count; i++) {
             yyjson_mut_val *row = yyjson_mut_arr(doc);
             yyjson_mut_arr_add_strcpy(
                 doc, row, arch.hotspots[i].qualified_name ? arch.hotspots[i].qualified_name : "");
             yyjson_mut_arr_add_int(doc, row, arch.hotspots[i].fan_in);
+            yyjson_mut_arr_add_strcpy(doc, row,
+                                      arch.hotspots[i].file_path ? arch.hotspots[i].file_path : "");
+            yyjson_mut_arr_add_strcpy(doc, row,
+                                      arch.hotspots[i].label ? arch.hotspots[i].label : "");
             yyjson_mut_arr_add_val(rows, row);
         }
     }

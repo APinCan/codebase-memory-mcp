@@ -988,12 +988,13 @@ export class CbmRpcProvider implements IntelligenceProvider {
         const result = await this.client.getArchitecture(project);
         const files = await this.indexedFilesOf(project, result);
         const sweep = await this.sweepCallables(project);
-        // The summary names its hotspots without their files, and the sweep
-        // reads only its first rows of each label. The hotspots it did not
-        // reach are read here by name, so each one has its file: without it,
-        // strcmp could not be told from the project's own functions, and the
-        // map could not hide it as a library function (round 2, item 6).
+        // The sweep reads only its first rows of each label. A summary hotspot
+        // it did not reach is read here by name only when the summary leaves a
+        // question open: older servers name no file, and a C library name
+        // needs the index's is_static to tell strcmp from the project's own
+        // static helper (round 2, item 6; remaining improvements 8 and 9).
         const unread = result.hotspots
+            .filter(entry => !entry.file_path || isLibraryFunction(entry.name, entry.file_path, entry.label))
             .map(entry => entry.qualified_name ?? '')
             .filter(name => name.length > 0 && !sweep.has(name));
         for (const [name, reading] of await this.readCallables(project, unread)) {
@@ -1248,7 +1249,8 @@ export class CbmRpcProvider implements IntelligenceProvider {
                     // and scans sit inside a loop, and one is already a finding.
                     allocationInLoop: (toOptionalNumber(row[COLUMNS.hotspots[7]]) ?? 0) > 0,
                     scanInLoop: (toOptionalNumber(row[COLUMNS.hotspots[8]]) ?? 0) > 0,
-                    unguardedRecursion: toBoolean(row[COLUMNS.hotspots[9]])
+                    unguardedRecursion: toBoolean(row[COLUMNS.hotspots[9]]),
+                    isStatic: toBoolean(row[COLUMNS.hotspots[10]]) || undefined
                 });
             }
         }
@@ -1256,7 +1258,7 @@ export class CbmRpcProvider implements IntelligenceProvider {
     }
 
     protected hotspotsOf(
-        result: { hotspots: { name: string; qualified_name?: string; file_path?: string; fan_in?: number }[] },
+        result: { hotspots: { name: string; qualified_name?: string; file_path?: string; label?: string; fan_in?: number }[] },
         sweep: Map<string, ArchitectureHotspot>
     ): ArchitectureHotspot[] {
         const candidates = new Map<string, ArchitectureHotspot>(sweep);
@@ -1270,7 +1272,8 @@ export class CbmRpcProvider implements IntelligenceProvider {
                 ...(known ?? {
                     name: entry.name,
                     qualifiedName: entry.qualified_name,
-                    filePath: entry.file_path
+                    filePath: entry.file_path,
+                    label: entry.label
                 }),
                 fanIn: entry.fan_in
             });
@@ -1655,7 +1658,8 @@ export class CbmRpcProvider implements IntelligenceProvider {
                         loopDepth: toOptionalNumber(row[COLUMNS.hotspots[6]]),
                         allocationInLoop: (toOptionalNumber(row[COLUMNS.hotspots[7]]) ?? 0) > 0,
                         scanInLoop: (toOptionalNumber(row[COLUMNS.hotspots[8]]) ?? 0) > 0,
-                        unguardedRecursion: toBoolean(row[COLUMNS.hotspots[9]])
+                        unguardedRecursion: toBoolean(row[COLUMNS.hotspots[9]]),
+                        isStatic: toBoolean(row[COLUMNS.hotspots[10]]) || undefined
                     });
                 }
             }
@@ -2172,7 +2176,7 @@ export function withinProjectLimit(ranked: ArchitectureHotspot[], limit: number)
     for (const hotspot of ranked) {
         if (own === limit) break;
         kept.push(hotspot);
-        if (!isLibraryFunction(hotspot.name, hotspot.filePath, hotspot.label) && !isGeneratedFile(hotspot.filePath)) own++;
+        if (!isLibraryFunction(hotspot.name, hotspot.filePath, hotspot.label, hotspot.isStatic) && !isGeneratedFile(hotspot.filePath)) own++;
     }
     return kept;
 }

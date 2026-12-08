@@ -20,9 +20,10 @@ it('remaining improvement 6: generated code does not take a place among the hots
     expect(withinProjectLimit([generated, own('a'), own('b'), own('c')], 2).map(hotspot => hotspot.name)).toEqual(['ts_lex', 'a', 'b']);
 });
 
-/** The ten columns of a hotspot reading: name, qualified name, file, line, then the readings. */
+/** The columns of a hotspot reading: name, qualified name, file, line, the readings, then is_static. */
 const HOTSPOT_COLUMNS = [...COLUMNS.hotspots];
-const reading = (name: string, file: string) => [name, `${RECORDED_PROJECT}.${name}`, file, '"3"', '"1"', '"0"', '"0"', '"0"', '"0"', 'false'];
+const reading = (name: string, file: string, isStatic = false) =>
+    [name, `${RECORDED_PROJECT}.${name}`, file, '"3"', '"1"', '"0"', '"0"', '"0"', '"0"', 'false', isStatic ? 'true' : '-'];
 
 it('round 2, item 6: a hotspot the sweep did not reach is read by name, so its file says it is a library function', async () => {
     // The summary names strcmp without its file, and the sweep (its first rows of each label) only reached handle.
@@ -49,4 +50,39 @@ it('round 2, item 6: a hotspot the sweep did not reach is read by name, so its f
     const byName = rpc.callsTo('query_graph').map(call => String(call.args['query'])).filter(query => query.includes('WHERE'));
     expect(byName.join('\n')).toContain('strcmp');
     expect(byName.join('\n')).not.toContain('.handle"');
+});
+
+it('remaining improvement 9: with files in the summary, only C library names are read again', async () => {
+    // A current server names each hotspot's file and label: handle needs no second read,
+    // strcmp does, because only the index's is_static can say whether it is the library's.
+    const rpc = new FakeRpc([
+        listProjectsRoute(),
+        {
+            tool: 'get_architecture',
+            json: {
+                project: RECORDED_PROJECT,
+                hotspots: { cols: ['qn', 'fan_in', 'file', 'label'], rows: [
+                    [`${RECORDED_PROJECT}.strcmp`, 3000, 'src/libc.c', 'Function'],
+                    [`${RECORDED_PROJECT}.handle`, 40, 'src/app.c', 'Function']] },
+            },
+        },
+        { tool: 'query_graph', when: queryContains('WHERE'), text: rowsText(HOTSPOT_COLUMNS, [reading('strcmp', 'src/libc.c')]) },
+        { tool: 'query_graph', when: queryContains('MATCH (n:Function)'), text: rowsText(HOTSPOT_COLUMNS, []) },
+        { tool: 'query_graph', text: rowsText(['n.file_path'], []) },
+    ]);
+    const provider = new CbmRpcProvider(new RpcIntelligenceClient({ fetch: rpc.fetch }), { generation: 0 });
+
+    const overview = await provider.architectureOverview(RECORDED_ROOT);
+
+    expect(overview.hotspots.find(hotspot => hotspot.name === 'handle')).toMatchObject({ filePath: 'src/app.c', label: 'Function', fanIn: 40 });
+    const byName = rpc.callsTo('query_graph').map(call => String(call.args['query'])).filter(query => query.includes('WHERE'));
+    expect(byName.join('\n')).toContain('strcmp');
+    expect(byName.join('\n')).not.toContain('handle');
+});
+
+it('remaining improvement 8: a static function with a C library name is the project\'s own, not the library', () => {
+    const helper: ArchitectureHotspot = { name: 'link', filePath: 'src/fs/links.c', label: 'Function', isStatic: true, complexity: 10 };
+    const override: ArchitectureHotspot = { name: 'link', filePath: 'src/foundation/mem_override_libc.c', label: 'Function', complexity: 10 };
+    // The static helper takes a place; the global override is passed over like any library function.
+    expect(withinProjectLimit([override, helper, own('a')], 1).map(hotspot => hotspot.filePath)).toEqual(['src/foundation/mem_override_libc.c', 'src/fs/links.c']);
 });

@@ -63,12 +63,14 @@ const C_SOURCE = /\.(c|h|cc|cpp|cxx|hh|hpp|hxx|m|mm)$/i;
  *  - a C or C++ function named like a C library function (strcmp, sqrtf, pthread_create). Callers
  *    call the library by that name; a project definition of it only stands in for the library.
  * A method (label "Method") is never the C library, even with such a name: File::open or
- * Socket::connect in C++ belong to the project.
+ * Socket::connect in C++ belong to the project. Nor is a `static` function (isStatic, from
+ * the index): it is visible in its own file only, so a static link() is the project's own
+ * helper; a global one replaces the library's for the whole program.
  * Without a file the name alone decides nothing: a project may have its own "free" in Python.
  */
-export function isLibraryFunction(name: string, filePath?: string, label?: string): boolean {
+export function isLibraryFunction(name: string, filePath?: string, label?: string, isStatic?: boolean): boolean {
     if (!filePath) return false;
     if (filePath.startsWith('<')) return true;
-    if (label === 'Method' || !C_SOURCE.test(filePath)) return false;
+    if (label === 'Method' || isStatic || !C_SOURCE.test(filePath)) return false;
     return C_LIBRARY_NAMES.has(name);
 }

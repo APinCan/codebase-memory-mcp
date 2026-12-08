@@ -262,6 +262,8 @@ export interface ArchitectureHotspot {
     scanInLoop?: boolean;
     /** True when the symbol recurses with no reachable base case. */
     unguardedRecursion?: boolean;
+    /** C family: true for a `static` function, which no other file can call (the index's is_static). */
+    isStatic?: boolean;
 }
 
 /**

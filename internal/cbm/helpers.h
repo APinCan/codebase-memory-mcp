@@ -304,6 +304,10 @@ char *cbm_fqn_module_source_lang(CBMArena *a, const char *project, const char *r
 char *cbm_fqn_compute_source_lang(CBMArena *a, const char *project, const char *rel_path,
                                   const char *name, CBMLanguage lang);
 
+/* True for a C, C++, CUDA or Objective-C function definition marked `static`
+ * (internal linkage). func_node is the function_definition node. */
+bool cbm_c_family_is_static(CBMLanguage lang, TSNode func_node);
+
 // C-family platform variants: the same external-linkage function defined in
 // files that differ only by a platform token (foo_win.c / foo_posix.c,
 // src/unix/fs.c / src/win/fs.c) is one function with platform variants — two

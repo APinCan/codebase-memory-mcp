@@ -1109,6 +1109,33 @@ TEST(c_function) {
     PASS();
 }
 
+/* `static` (internal linkage) is recorded, so a project's own static link() can be told
+ * from the libc function of that name; a global definition of a libc name is an override. */
+TEST(c_static_function_is_marked) {
+    CBMFileResult *r = extract("static int link(int a) { return a; }\n"
+                               "int strlen(const char *s) { return 0; }\n",
+                               CBM_LANG_C, "t", "names.c");
+    ASSERT_NOT_NULL(r);
+    ASSERT_FALSE(r->has_error);
+    int seen = 0;
+    for (int i = 0; i < r->defs.count; i++) {
+        const CBMDefinition *d = &r->defs.items[i];
+        if (strcmp(d->label, "Function") != 0) {
+            continue;
+        }
+        if (strcmp(d->name, "link") == 0) {
+            ASSERT_TRUE(d->is_static);
+            seen++;
+        } else if (strcmp(d->name, "strlen") == 0) {
+            ASSERT_FALSE(d->is_static);
+            seen++;
+        }
+    }
+    ASSERT_EQ(seen, 2);
+    cbm_free_result(r);
+    PASS();
+}
+
 TEST(c_struct) {
     CBMFileResult *r =
         extract("struct Point { int x; int y; };\nvoid init_point(struct Point *p) { p->x = 0; }\n",
@@ -12319,6 +12346,7 @@ SUITE(extraction) {
     RUN_TEST(go_interface);
     RUN_TEST(zig_function);
     RUN_TEST(c_function);
+    RUN_TEST(c_static_function_is_marked);
     RUN_TEST(c_function_return_type_preserves_pointer_and_qualifier);
     RUN_TEST(c_function_return_type_plain_unchanged);
     RUN_TEST(c_struct);

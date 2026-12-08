@@ -313,6 +313,11 @@ typedef struct {
      * change of all, store_impact.h follow_variant_keys). NULL on every other
      * definition. Tail field: zero-init stays valid. */
     const char *variant_key;
+    /* C family: the function is `static` (internal linkage). A static `link()` is
+     * the project's own helper, never the libc function of that name: the GUI's
+     * library-function filter tells the two apart by this. Written as the node
+     * property "is_static" only when true. Tail field: zero-init stays valid. */
+    bool is_static;
 } CBMDefinition;
 
 /* Argument captured from a call expression */

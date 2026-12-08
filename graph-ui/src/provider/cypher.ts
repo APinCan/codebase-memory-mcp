@@ -43,7 +43,9 @@ export const NODE_PROPS = {
     loopDepth: 'loop_depth',
     allocInLoop: 'alloc_in_loop',
     linearScanInLoop: 'linear_scan_in_loop',
-    unguardedRecursion: 'unguarded_recursion'
+    unguardedRecursion: 'unguarded_recursion',
+    /** C family: the function is `static`. Written by the indexer only when true. */
+    isStatic: 'is_static'
 } as const;
 
 /** Relation properties read by the queries in this file. */
@@ -211,7 +213,8 @@ export const COLUMNS = {
         `n.${NODE_PROPS.loopDepth}`,
         `n.${NODE_PROPS.allocInLoop}`,
         `n.${NODE_PROPS.linearScanInLoop}`,
-        `n.${NODE_PROPS.unguardedRecursion}`
+        `n.${NODE_PROPS.unguardedRecursion}`,
+        `n.${NODE_PROPS.isStatic}`
     ],
     /**
      * Declarations of one label inside a set of files. The same columns as the

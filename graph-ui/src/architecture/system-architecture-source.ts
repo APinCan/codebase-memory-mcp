@@ -6,6 +6,8 @@ export interface SystemSymbol {
     file_path?: string; start_line?: number; end_line?: number; component_id: string; group_id?: string;
     signature?: string; return_type?: string;
     parameters?: { names: string[]; types: string[]; count: number };
+    /** C family, Behavior only: a `static` function, the project's own even with a C library name. */
+    is_static?: boolean;
 }
 export interface SystemComponent {
     id: string; label: string; basis: string; member_count: number; file_count: number;

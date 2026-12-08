@@ -804,6 +804,7 @@ static int projection_check_contracts(yyjson_val *value, int64_t symbol_id, int6
             ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(value, "signature")),
                           "save(value: Value) -> Result");
             ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(value, "return_type")), "Result");
+            ASSERT_TRUE(yyjson_is_true(yyjson_obj_get(value, "is_static")));
             yyjson_val *parameters = yyjson_obj_get(value, "parameters");
             ASSERT_NOT_NULL(parameters);
             ASSERT_EQ(yyjson_get_sint(yyjson_obj_get(parameters, "count")), 1);
@@ -853,7 +854,8 @@ TEST(projection_behavior_evidence_is_opt_in_and_shared_across_surfaces) {
     int64_t b = projection_node_properties(
         store, "projection.b.save", "src/store/save.c",
         "{\"signature\":\"save(value: Value) -> Result\",\"return_type\":\"Result\","
-        "\"param_names\":[\"value\"],\"param_types\":[\"Value\"],\"param_count\":1}");
+        "\"param_names\":[\"value\"],\"param_types\":[\"Value\"],\"param_count\":1,"
+        "\"is_static\":true}");
     cbm_edge_t evidence = {.project = "projection",
                            .source_id = a,
                            .target_id = b,
@@ -871,6 +873,7 @@ TEST(projection_behavior_evidence_is_opt_in_and_shared_across_surfaces) {
     ASSERT_EQ(cbm_store_architecture_projection(store, "projection", &opts, &json), CBM_STORE_OK);
     ASSERT_NULL(strstr(json, "\"signature\""));
     ASSERT_NULL(strstr(json, "\"return_type\""));
+    ASSERT_NULL(strstr(json, "\"is_static\""));
     ASSERT_NULL(strstr(json, "\"parameters\""));
     ASSERT_NULL(strstr(json, "\"arguments\""));
     ASSERT_NULL(strstr(json, "\"argument_limit\""));
