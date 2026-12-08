@@ -2346,6 +2346,84 @@ TEST(atlas_repository_map_counts_every_file_link) {
     PASS();
 }
 
+/* What the code reaches outside the repository has no file of its own, so the
+ * map's nodes and file_links never hold it. external_links counts it per source
+ * file and kind over the whole index, even when the sample keeps no node. */
+TEST(atlas_repository_map_counts_external_links) {
+    cbm_store_t *store = cbm_store_open_memory();
+    ASSERT_NOT_NULL(store);
+    cbm_store_upsert_project(store, "ext-test", "/tmp/ext-test");
+    static const struct {
+        const char *label, *name, *qn, *file;
+    } defs[] = {
+        {"Function", "build", "ext-test::build", "scripts/build.py"},
+        {"Function", "serve", "ext-test::serve", "src/app.c"},
+        {"Process", "git", "__process__git", ""},
+        {"EnvVar", "HOME", "__env__HOME", ""},
+        {"Route", "/api/users", "__route__ANY__/api/users", ""},
+        {"Module", "Dockerfile", "ext-test::Dockerfile", "Dockerfile"},
+        {"Image", "ubuntu", "__image__ubuntu", ""},
+    };
+    int64_t ids[7];
+    for (size_t i = 0; i < 7; i++) {
+        cbm_node_t node;
+        memset(&node, 0, sizeof(node));
+        node.project = "ext-test";
+        node.label = defs[i].label;
+        node.name = defs[i].name;
+        node.qualified_name = defs[i].qn;
+        node.file_path = defs[i].file;
+        node.start_line = 1;
+        node.end_line = 10;
+        ids[i] = cbm_store_upsert_node(store, &node);
+        ASSERT_GT(ids[i], 0);
+    }
+    static const struct {
+        int source, target;
+        const char *type;
+    } rels[] = {
+        {0, 2, "SPAWNS"},     /* scripts/build.py runs git */
+        {0, 3, "CONFIGURES"}, /* scripts/build.py reads HOME */
+        {1, 3, "CONFIGURES"}, /* src/app.c reads HOME */
+        {1, 4, "HTTP_CALLS"}, /* src/app.c requests /api/users */
+        {5, 6, "DEPENDS_ON"}, /* Dockerfile builds on ubuntu */
+        {0, 1, "CALLS"},      /* not an outside connection */
+    };
+    for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+        cbm_edge_t edge;
+        memset(&edge, 0, sizeof(edge));
+        edge.project = "ext-test";
+        edge.source_id = ids[rels[i].source];
+        edge.target_id = ids[rels[i].target];
+        edge.type = rels[i].type;
+        ASSERT_GT(cbm_store_insert_edge(store, &edge), 0);
+    }
+    char *json = cbm_atlas_repository_json_limited(store, "ext-test", 1);
+    ASSERT_NOT_NULL(json);
+    yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
+    ASSERT_NOT_NULL(doc);
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    ASSERT_TRUE(yyjson_get_bool(yyjson_obj_get(root, "external_links_complete")));
+    yyjson_val *links = yyjson_obj_get(root, "external_links");
+    ASSERT_EQ((int)yyjson_arr_size(links), 5);
+    /* Rows come sorted by source file, kind, then name. */
+    static const char *want[5][3] = {{"Dockerfile", "image", "ubuntu"},
+                                     {"scripts/build.py", "env", "HOME"},
+                                     {"scripts/build.py", "program", "git"},
+                                     {"src/app.c", "env", "HOME"},
+                                     {"src/app.c", "request", "/api/users"}};
+    for (int i = 0; i < 5; i++) {
+        yyjson_val *row = yyjson_arr_get(links, (size_t)i);
+        for (int col = 0; col < 3; col++)
+            ASSERT_STR_EQ(yyjson_get_str(yyjson_arr_get(row, (size_t)col)), want[i][col]);
+        ASSERT_EQ(yyjson_get_int(yyjson_arr_get(row, 3)), 1);
+    }
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+    cbm_store_close(store);
+    PASS();
+}
+
 TEST(atlas_selection_impact_evidence_and_missing_history) {
     cbm_store_t *store = regions_fixture();
     ASSERT_NOT_NULL(store);
@@ -2869,4 +2947,5 @@ SUITE(ui) {
     RUN_TEST(atlas_repository_map_snapshot_evidence);
     RUN_TEST(atlas_repository_map_samples_every_folder);
     RUN_TEST(atlas_repository_map_counts_every_file_link);
+    RUN_TEST(atlas_repository_map_counts_external_links);
 }

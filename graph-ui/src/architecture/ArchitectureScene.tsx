@@ -48,13 +48,15 @@ interface RenderNode extends SemanticNode {
 }
 type RenderGraph = Omit<SemanticGraph, 'nodes'> & { nodes: RenderNode[] };
 
-const PALETTE = { area: '#69e5bc', file: '#8ccff1', symbol: '#c2afff', route: '#ffc98b' } as const;
+/** Node kind colours; 'external' (outside the repository) takes a hue no role or kind uses. */
+const PALETTE = { area: '#69e5bc', file: '#8ccff1', symbol: '#c2afff', route: '#ffc98b', external: '#d77fc4' } as const;
 
 function dimensions(node: RenderNode): [number, number, number] {
     if (node.footprint) return [node.footprint[0], node.height ?? 1.1, node.footprint[1]];
     if (node.kind === 'area') return [12, node.height ?? 0.9, 8];
     if (node.kind === 'file') return [5.5, node.height ?? 2.5, 4];
     if (node.kind === 'route') return [4.5, 2.5, 4.5];
+    if (node.kind === 'external') return [7, 2.4, 7];
     return [3.2, 3.2, 3.2];
 }
 
@@ -258,7 +260,9 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
             onPointerOut={() => onHover()}>
             {node.kind === 'symbol' ? <icosahedronGeometry args={[1.6, 1]} />
                 : node.kind === 'route' ? <cylinderGeometry args={[2.2, 2.2, size[1], 6]} />
-                    : <boxGeometry args={size} />}
+                    // Something outside the repository is round, unlike the square bricks of its source.
+                    : node.kind === 'external' ? <cylinderGeometry args={[size[0] / 2, size[0] / 2, size[1], 28]} />
+                        : <boxGeometry args={size} />}
             {/* With floors this box only catches the pointer; the floors below draw the brick. */}
             {floors ? <meshBasicMaterial transparent opacity={0} depthWrite={false} /> : body}
         </mesh>
@@ -298,8 +302,9 @@ function ArchitectureNode({ node, linkCount, selected, highlighted, dimmed, labe
     </group>;
 }
 
-/** Folder names claim space outermost first; the lane of outside areas first of all. */
-const folderPriority = (a: SemanticPlatform, b: SemanticPlatform) => Number(b.id === 'hierarchy:outside') - Number(a.id === 'hierarchy:outside')
+/** Folder names claim space outermost first; the lanes of outside areas and External first of all. */
+const isLane = (platform: SemanticPlatform) => platform.id === 'hierarchy:outside' || platform.id === 'hierarchy:external';
+const folderPriority = (a: SemanticPlatform, b: SemanticPlatform) => Number(isLane(b)) - Number(isLane(a))
     || a.level - b.level || b.width * b.depth - a.width * a.depth || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
@@ -453,7 +458,7 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
             return { ...node, measure, sizePercent, hotspot, gravity: hotspot && hotspots ? gravityStrength(hotspot.maxFanIn, hotspots.maxFanIn) : 0,
                 gravityPercent: hotspot && hotspots ? gravityPercent(hotspot.maxFanIn, hotspots.maxFanIn) : undefined,
                 height: brick?.height, floors: brick?.floors, role,
-                tint: node.tint ?? (role ? PART_ROLES[role].color : colorMetric === 'language' && node.kind !== 'route' ? languageColor(language ?? 'Unknown') : undefined) };
+                tint: node.tint ?? (role ? PART_ROLES[role].color : colorMetric === 'language' && node.kind !== 'route' && node.kind !== 'external' ? languageColor(language ?? 'Unknown') : undefined) };
         }) };
     }, [graphModel, catalog, heightMetric, colorMetric, hotspots, showHotspots]);
     const [hoveredId, setHoveredId] = useState<string>();

@@ -81,6 +81,11 @@ export interface GraphData {
      * the complete table; the architecture map then counts its lines from it.
      */
     file_links?: FileLink[];
+    /**
+     * What the code of each file reaches outside the repository, counted over the whole
+     * index (repository map only, and only when the server sent the complete table).
+     */
+    external_links?: ExternalLink[];
 }
 
 /** All relationships of one kind from symbols of `source` to symbols of `target`. */
@@ -88,6 +93,24 @@ export interface FileLink {
     source: string;
     target: string;
     type: string;
+    count: number;
+}
+
+/**
+ * Something outside the repository that the code of one file reaches:
+ *   program  a program it runs (git, make)
+ *   env      an environment variable it reads (HOME, CBM_CACHE_DIR)
+ *   request  a network address it requests (/api/users, https://…)
+ *   image    a container image it builds on or runs (ubuntu)
+ */
+export type ExternalKind = 'program' | 'env' | 'request' | 'image';
+export interface ExternalLink {
+    /** The file whose code makes the connection. */
+    source: string;
+    kind: ExternalKind;
+    /** The program, variable, address or image, as indexed. */
+    name: string;
+    /** How many places in that file make it. */
     count: number;
 }
 

@@ -123,6 +123,9 @@
 .spatial-legend-lines i:nth-of-type(1) { height:1px; }
 .spatial-legend-lines i:nth-of-type(2) { height:2px; }
 .spatial-legend-lines i:nth-of-type(3) { height:4px; margin-right:3px; }
+/* A small round mark: the round External boxes of what the code reaches outside the repository. */
+.spatial-legend-external { display:flex; align-items:center; gap:6px; }
+.spatial-legend-external i { width:9px; height:9px; border:1px solid #d77fc4; border-radius:50%; background:#d77fc433; }
 .spatial-legend-hotspots { display:flex; align-items:center; gap:6px; }
 .spatial-legend-hotspots b { color:#edb780; font-weight:normal; }
 
@@ -134,6 +137,9 @@
 /* Several relationship kinds may share a row; they wrap under the name when the panel is narrow. */
 .spatial-link-count { flex-shrink:0; margin-left:auto; text-align:right; color:var(--spatial-muted); font-size:10px; font-variant-numeric:tabular-nums; }
 .spatial-links button i { position:absolute; left:0; bottom:0; height:2px; background:#449e7b; }
+/* Names behind an External box or line: a row like the connection rows, but not a button. */
+.spatial-external-item { position:relative; display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin:3px 0; padding:4px 0 5px; overflow:hidden; }
+.spatial-external-item i { position:absolute; left:0; bottom:0; height:2px; background:#d77fc4; opacity:.7; }
 /* Busiest connections: the kinds of a pair go on their own line under its two names. */
 .spatial-link-kinds { flex-basis:100%; color:var(--spatial-muted); font-size:10px; }
 /* The kinds of the selected line's pair, one button each. */

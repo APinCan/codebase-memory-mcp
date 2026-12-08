@@ -115,7 +115,7 @@ describe('drilling into large areas', () => {
         expect(model.omittedNodes).toBe(model.totalNodes - 40);
         const outside = model.nodes.filter(item => item.external);
         expect(outside.map(item => item.id).sort()).toEqual(['area:(root)', 'area:tests']);
-        outside.forEach(item => expect(item.detail).toBe('External source area · inferred from file paths'));
+        outside.forEach(item => expect(item.detail).toBe('Source area outside the opened one · inferred from file paths'));
         const platform = insidePlatform(model);
         const lane = model.platforms!.find(item => item.id === 'hierarchy:outside')!;
         expect(lane.label).toBe('Outside');
@@ -190,6 +190,53 @@ describe('complete counts from the file-to-file table', () => {
     });
 });
 
+describe('what the code reaches outside the repository', () => {
+    const withOutside: GraphData = { ...fixture, external_links: [
+        { source: 'src/api/server.ts', kind: 'env', name: 'PORT', count: 2 },
+        { source: 'src/service/users.ts', kind: 'env', name: 'PORT', count: 1 },
+        { source: 'src/service/users.ts', kind: 'env', name: 'HOME', count: 4 },
+        { source: 'src/service/users.ts', kind: 'program', name: '<dynamic>', count: 1 },
+        { source: 'src/store/db.ts', kind: 'request', name: '/api/users', count: 3 },
+    ] };
+
+    it('adds one External box per kind, with a line from each area that reaches it', () => {
+        const model = buildSemanticGraph(withOutside, { view: 'overview' });
+        const env = model.nodes.find(item => item.id === 'external:env')!;
+        expect(env).toMatchObject({ kind: 'external', label: 'Environment variables · 2', count: 7 });
+        // Busiest name first; the counts add up over every area.
+        expect(env.items).toEqual([{ name: 'HOME', count: 4 }, { name: 'PORT', count: 3 }]);
+        expect(model.nodes.find(item => item.id === 'external:program')?.items).toEqual([{ name: '(chosen at run time)', count: 1 }]);
+        const line = model.edges.find(item => item.id === 'area:src/service→READS_ENV→external:env')!;
+        expect(line).toMatchObject({ source: 'area:src/service', target: 'external:env', count: 5, evidence: [] });
+        expect(line.items).toEqual([{ name: 'HOME', count: 4 }, { name: 'PORT', count: 1 }]);
+        expect(model.edges.find(item => item.id === 'area:src/store→REQUESTS→external:request')?.count).toBe(3);
+        // The boxes stand in their own lane, to the right of every folder platform.
+        const lane = model.platforms!.find(item => item.id === 'hierarchy:external')!;
+        expect(lane.label).toBe('External');
+        const folders = model.platforms!.filter(item => item.id !== 'hierarchy:external');
+        for (const box of model.nodes.filter(item => item.kind === 'external')) {
+            expect(containsNode(lane, box)).toBe(true);
+            folders.forEach(platform => expect(box.position[0]).toBeGreaterThan(platform.position[0] + platform.width / 2));
+        }
+    });
+    it('inside an opened area keeps only the connections of the code inside it', () => {
+        const opened = buildSemanticGraph(withOutside, { view: 'overview', areaPath: 'src/service' });
+        expect(opened.nodes.filter(item => item.kind === 'external').map(item => item.id)).toEqual(['external:env', 'external:program']);
+        expect(opened.nodes.find(item => item.id === 'external:env')?.items).toEqual([{ name: 'HOME', count: 4 }, { name: 'PORT', count: 1 }]);
+        expect(opened.edges.find(item => item.target === 'external:env')?.source).toBe('file:src/service/users.ts');
+    });
+    it('gives an opened file a line of its own, and finds a box by the names behind it', () => {
+        const file = buildSemanticGraph(withOutside, { view: 'overview', filePath: 'src/store/db.ts' });
+        expect(file.edges.find(item => item.target === 'external:request')?.source).toBe('file:src/store/db.ts');
+        const filtered = buildSemanticGraph(withOutside, { view: 'overview', filter: 'home' });
+        expect(filtered.nodes.some(item => item.id === 'external:env')).toBe(true);
+    });
+    it('leaves External out when a relationship button narrows the map', () => {
+        const model = buildSemanticGraph(withOutside, { view: 'overview', relations: ['CALLS'] });
+        expect(model.nodes.some(item => item.kind === 'external')).toBe(false);
+    });
+});
+
 describe('semantic architecture projection', () => {
     it('represents disconnected and inventory-only files without inventing graph evidence', () => {
         const graph: GraphData = { nodes: [node(1, 'src/api/main.ts'), { ...node(2, 'isolated/empty.ts'), label: 'File' }], edges: [], total_nodes: 2 };
@@ -229,7 +276,7 @@ describe('semantic architecture projection', () => {
         const model = buildSemanticGraph(fixture, { view: 'dependencies', filePath: 'src/service/users.ts' });
         const symbol = model.nodes.find(item => item.graphNode === fixture.nodes[1])!;
         const outside = model.nodes.find(item => item.id === 'area:src/store')!;
-        expect(outside.detail).toBe('External source area · inferred from file paths');
+        expect(outside.detail).toBe('Source area outside the opened one · inferred from file paths');
         const call = model.edges.find(edge => edge.source === symbol.id && edge.target === outside.id && edge.type === 'CALLS')!;
         expect(call.evidence[0].source).toBe(fixture.nodes[1]);
         expect(call.evidence[0].target).toBe(fixture.nodes[2]);
@@ -461,6 +508,21 @@ describe('route identities and service evidence', () => {
         expect(shown.hiddenRoutes).toBe(2);
         expect(shown.edges.map(edge => [edge.source, edge.type])).toEqual([['caller-area:tests', 'HTTP_CALLS'], ['handler-area:django', 'HANDLES']]);
         expect(buildSemanticGraph(graph, { view: 'overview' }).hiddenRoutes).toBeUndefined();
+    });
+    it('judges routes by every caller in the index, not only the callers in the loaded sample', () => {
+        // No caller edge is loaded; the server's table names the files that request each address.
+        const at = (id: number, name: string): GraphNode => ({ ...route, id, name, qualified_name: `fixture.route.${id}`, file_path: '' });
+        const graph: GraphData = { nodes: [at(600, '/accounts/login/'), at(601, '/api/layout'), at(602, '/users')], edges: [], total_nodes: 3,
+            external_links: [
+                { source: 'graph-ui/src/architecture/SpatialArchitecture.test.tsx', kind: 'request', name: '/accounts/login/', count: 2 },
+                { source: 'graph-ui/src/App.tsx', kind: 'request', name: '/api/layout', count: 1 },
+                { source: 'tests/test_ui.c', kind: 'request', name: '/api/layout', count: 1 },
+                { source: 'graph-ui/fixtures/atlas-sample/src/client.ts', kind: 'request', name: '/users', count: 1 },
+            ] };
+        const shown = buildSemanticGraph(graph, { view: 'routes', hideTestRoutes: true });
+        // A route the product requests stays, even when tests request it too; fixture data is test code.
+        expect(shown.nodes.filter(item => item.kind === 'route').map(item => item.label)).toEqual(['/api/layout']);
+        expect(shown.hiddenRoutes).toBe(2);
     });
     it('packs large route lanes into compact deterministic bands without overlap', () => {
         const routes = Array.from({ length: 35 }, (_, id) => ({ ...route, id: 100 + id, name: `/api/${id}`, qualified_name: `fixture.route.${id}` }));

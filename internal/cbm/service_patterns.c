@@ -821,6 +821,47 @@ static bool span_ends_with_ci(const char *text, size_t len, const char *suffix) 
     return true;
 }
 
+/*
+ * True when the callee compares, searches or measures text: strcmp(path,
+ * "/api/config"), strlen("/routes/"), path.startsWith("/api/"),
+ * cbm_http_path_match(path, "/api/adr"). Such a call reads a path; it sends
+ * nothing anywhere, so its literal is no evidence of an HTTP request. A C
+ * server that routes with strcmp would otherwise "call" each of its own routes.
+ */
+static bool callee_compares_or_measures_text(const char *callee_name) {
+    if (!callee_name) {
+        return false;
+    }
+    const char *method = callee_name;
+    const char *last_dot = strrchr(callee_name, '.');
+    const char *last_colon = strstr(callee_name, "::");
+    if (last_dot && last_dot[1]) {
+        method = last_dot + 1;
+    }
+    if (last_colon && last_colon[2]) {
+        method = last_colon + 2;
+    }
+    /* Whole names: C string functions and the usual prefix/suffix/contains tests. */
+    static const char *const names[] = {
+        "strlen",     "strnlen",     "strstr",    "strcasestr", "strchr",      "strrchr",
+        "strspn",     "strcspn",     "strpbrk",   "startsWith", "endsWith",    "startswith",
+        "endswith",   "starts_with", "ends_with", "HasPrefix",  "HasSuffix",   "has_prefix",
+        "has_suffix", "includes",    "contains",  "indexOf",    "lastIndexOf", NULL};
+    for (int i = 0; names[i]; i++) {
+        if (strcmp(method, names[i]) == 0) {
+            return true;
+        }
+    }
+    /* Name endings: strcmp, strncasecmp, memcmp, fnmatch, path_match, equals, isEqual. */
+    static const char *const endings[] = {"cmp", "match", "matches", "equals", "equal", NULL};
+    for (int i = 0; endings[i]; i++) {
+        if (span_ends_with_ci(method, strlen(method), endings[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool cbm_service_pattern_is_client_navigation(bool js_family, const char *callee_name) {
     if (!js_family || !callee_name || !callee_name[0]) {
         return false;
@@ -921,7 +962,8 @@ bool cbm_service_pattern_is_http_route_literal(const char *literal, const char *
     if (cbm_service_pattern_is_comment_text(path)) {
         return false;
     }
-    if (callee_is_delimiter_or_filesystem_builder(callee_name)) {
+    if (callee_is_delimiter_or_filesystem_builder(callee_name) ||
+        callee_compares_or_measures_text(callee_name)) {
         return false;
     }
     if (has_filesystem_root(path) || has_hidden_config_segment(path) ||

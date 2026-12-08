@@ -21,6 +21,7 @@ import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedba
 import ArchitectureHeading from './ArchitectureHeading';
 import { isLibraryFunction } from '../core/library-functions';
 import { isGeneratedFile } from '../core/generated-code';
+import { countNoun, externalKindOf, type ExternalItem } from './external-links';
 import './spatial-architecture.css';
 
 interface Props {
@@ -111,6 +112,25 @@ function SelectedConnections({ nodeId, edges, labelOf, onPick }: {
         {list('Used by', incoming)}
         {inside > 0 && <small>{inside.toLocaleString()} relationships inside this part</small>}
     </>;
+}
+
+/**
+ * The names behind an External box or a line to it (git, HOME, /api/users …), busiest
+ * first, each with how many places in the code reach it. The bars share the busiest's scale.
+ */
+function ExternalItems({ id, items, limit, onMore }: { id: string; items: ExternalItem[]; limit: number; onMore: () => void }) {
+    const kind = externalKindOf(id);
+    if (!kind || !items.length) return null;
+    const busiest = items[0]!.count;
+    return <div className="spatial-links spatial-external-items" aria-label="Names outside the repository">
+        <h4>{countNoun(kind, items.length)}</h4>
+        {items.slice(0, limit).map(item => <div key={item.name} className="spatial-external-item" title={item.name}>
+            <span className="spatial-link-name">{item.name}</span>
+            <span className="spatial-link-count">{item.count.toLocaleString()} {item.count === 1 ? 'place' : 'places'}</span>
+            <i style={{ width: `${Math.max(4, item.count / busiest * 100)}%` }} />
+        </div>)}
+        {items.length > limit && <button onClick={onMore}>{items.length - limit} more</button>}
+    </div>;
 }
 
 /**
@@ -255,11 +275,13 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const sampleText = `${graph.nodes.length.toLocaleString()} of ${graph.total_nodes.toLocaleString()} indexed symbols`;
     const nodeEvidence = (node: SemanticNode) => ({ id: node.id, kind: node.kind, label: node.label, detail: node.detail,
         filePath: node.filePath, areaPath: node.areaPath, count: node.count, memberCount: node.members.length,
-        members: node.members.slice(0, 24).map(graphNodeEvidence), omittedMembers: Math.max(0, node.members.length - 24) });
+        members: node.members.slice(0, 24).map(graphNodeEvidence), omittedMembers: Math.max(0, node.members.length - 24),
+        ...(node.items ? { outsideNames: node.items.slice(0, 24), omittedNames: Math.max(0, node.items.length - 24) } : {}) });
     const edgeEvidence = (edge: typeof model.edges[number]) => ({ id: edge.id, source: nodesById.get(edge.source)?.label ?? edge.source,
         target: nodesById.get(edge.target)?.label ?? edge.target, type: edge.type, count: edge.count,
         evidence: edge.evidence.slice(0, 24).map(item => ({ ...item, source: graphNodeEvidence(item.source), target: graphNodeEvidence(item.target) })),
-        omittedEvidence: Math.max(0, edge.evidence.length - 24) });
+        omittedEvidence: Math.max(0, edge.evidence.length - 24),
+        ...(edge.items ? { outsideNames: edge.items.slice(0, 24), omittedNames: Math.max(0, edge.items.length - 24) } : {}) });
     // Inside an opened area, file or hotspot area with nothing selected, the chat explains that scope (K7):
     // its measure, the parts shown, its hotspot findings and the connections between the parts.
     const openedEvidence = () => {
@@ -364,6 +386,7 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                     {model.nodes.some(node => node.notLoaded) && <span className="spatial-legend-not-loaded"><i />Dashed: symbols not in the loaded sample</span>}
                     {/* One line per pair of parts; the three bars are the three thicknesses. */}
                     {bundled && pairs.length > 0 && <span className="spatial-legend-lines"><i /><i /><i />Lines: one per pair of parts, thicker from {BUNDLE_STEPS.map(compact).join(' and ')} relationships</span>}
+                    {model.nodes.some(node => node.kind === 'external') && <span className="spatial-legend-external"><i />External: programs, environment variables, network addresses and container images the code reaches</span>}
                     {hotspotMarks && <span className="spatial-legend-hotspots"><b>◉</b>Hotspot: holds some of the most referenced code{hotspotPercents ? ' · % = its references against the top hotspot' : ''}</span>}
                 </div>
                 <SceneBoundary key={project}>
@@ -373,8 +396,10 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                     : <div className="spatial-unavailable">{filter ? 'No matching graph evidence. Try a broader filter.' : view === 'hotspots' ? 'No ranked hotspot measurements are available in this snapshot.' : view === 'entryPoints' ? 'No indexed entry points in this snapshot.' : view === 'routes' ? 'No endpoint evidence is available in this snapshot.' : filePath ? 'No indexed symbols in this file. Use “Read this file” to inspect its source.' : 'No source nodes are available in this repository snapshot.'}</div>}
             </SceneBoundary><div className="spatial-map-caption"><span title={model.positionMeaning}>{view === 'hotspots' ? 'Gravity: incoming references' : view === 'entryPoints' ? 'Static call paths' : 'Source folders and indexed relationships'}</span>{model.nodes.length > 0 && hiddenNames > 0 && <span className="spatial-hidden-names">{hiddenNames} {hiddenNames === 1 ? 'name' : 'names'} hidden so labels do not overlap · point at a part or zoom in to read them</span>}<span>{planar ? 'Drag to pan' : 'Drag to orbit'} · scroll to zoom · select to inspect</span></div></div>
             <aside className="spatial-inspector" aria-label="Architecture inspector">
-                {selectedEdge ? <><span className="spatial-eyebrow">Indexed connection</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
-                    <p>{selectedEdge.type} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'relationship' : 'relationships'}{selectedEdge.evidence.length < selectedEdge.count ? ` · ${selectedEdge.evidence.length.toLocaleString()} of them in the loaded sample, listed below` : ''}</p>
+                {selectedEdge ? <><span className="spatial-eyebrow">{selectedEdge.items ? 'Connection outside the repository' : 'Indexed connection'}</span><h3>{nodesById.get(selectedEdge.source)?.label} <span>→</span> {nodesById.get(selectedEdge.target)?.label}</h3>
+                    {selectedEdge.items ? <p>{relationName(selectedEdge.type)} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'place' : 'places'} in the code, counted from the whole index</p>
+                        : <p>{selectedEdge.type} · {selectedEdge.count.toLocaleString()} {selectedEdge.count === 1 ? 'relationship' : 'relationships'}{selectedEdge.evidence.length < selectedEdge.count ? ` · ${selectedEdge.evidence.length.toLocaleString()} of them in the loaded sample, listed below` : ''}</p>}
+                    {selectedEdge.items && <ExternalItems id={selectedEdge.target} items={selectedEdge.items} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} />}
                     {/* A line on the map stands for every kind between the two parts; these switch between them. */}
                     {selectedPair && selectedPair.edges.length > 1 && <div className="spatial-pair-kinds" role="group" aria-label="Relationship kinds between these parts">
                         {selectedPair.edges.map(edge => <button key={edge.id} aria-pressed={edge.id === selectedEdge.id} onClick={() => pickEdge(edge.id)}>
@@ -386,12 +411,13 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
                         {evidence.routePath && <code>{evidence.routePath}</code>}<small>{evidence.source.file_path}{evidence.source.start_line ? `:${evidence.source.start_line}` : ''}</small>
                         <small>{evidence.id === undefined ? 'Index relationship' : `Edge #${evidence.id}`}{evidence.strategy ? ` · ${evidence.strategy}` : ''}{evidence.via ? ` · ${evidence.via}` : ''}</small>
                     </article>)}</div>{selectedEdge.evidence.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More source evidence</button>}
-                </> : selectedNode ? <><span className="spatial-eyebrow">{selectedNode.kind === 'area' ? 'Inferred source area' : selectedNode.kind}</span><h3>{selectedNode.label}</h3><p>{selectedNode.detail}</p>
+                </> : selectedNode ? <><span className="spatial-eyebrow">{selectedNode.kind === 'area' ? 'Inferred source area' : selectedNode.kindLabel ?? selectedNode.kind}</span><h3>{selectedNode.label}</h3><p>{selectedNode.detail}</p>
                     {/* Say plainly why there are no numbers, instead of showing zeros. */}
                     {selectedNode.notLoaded ? <p className="spatial-not-loaded" role="note">The index lists files here, but none of their symbols are in the loaded sample ({sampleText}). {graph.file_links ? 'Its connections are counted from the whole index; its size cannot be drawn: the line count is missing, not zero.' : 'Its connections and size cannot be drawn: the counts are missing, not zero.'}</p>
                         : <SelectedConnections nodeId={selectedNode.id} edges={edges} labelOf={id => nodesById.get(id)?.label ?? id}
                             onPick={pickEdge} />}
                     {selectedMeasure && <details className="spatial-selection-details"><summary>{selectedMeasure.files.toLocaleString()} {selectedMeasure.files === 1 ? 'file' : 'files'} · {selectedMeasure.lines === undefined ? selectedNode.notLoaded ? 'line count not loaded' : 'line count unknown' : `${selectedMeasure.lines.toLocaleString()} indexed lines`}</summary><SourceMetricsDetails measure={selectedMeasure} catalog={catalog} /></details>}
+                    {selectedNode.items && <ExternalItems id={selectedNode.id} items={selectedNode.items} limit={memberLimit + 3} onMore={() => setMemberLimit(value => value + 16)} />}
                     {selectedHotspots && <details className="spatial-hotspot-details"><summary>{selectedHotspots.findings.length} hotspot findings · peak fan-in {selectedHotspots.maxFanIn ?? 'unknown'}</summary><p>Static incoming references, not runtime frequency.</p>{selectedHotspots.findings.slice(0, memberLimit).map(finding => <article key={hotspotIdentity(finding)}><button disabled={!finding.filePath} onClick={() => onNavigate(finding.filePath!, finding.line, finding.name)}>{finding.name}</button><div>{hotspotSignals(finding).map(signal => <span key={signal}>{signal}</span>)}</div></article>)}{selectedHotspots.findings.length > memberLimit && <button onClick={() => setMemberLimit(value => value + 16)}>More hotspot findings</button>}</details>}
                     {(selectedNode.kind === 'area' || selectedNode.kind === 'file') && <button className="spatial-primary" onClick={() => openGroup(selectedNode)}>Open {selectedNode.kind === 'area' ? 'area' : 'file symbols'} →</button>}
                     {selectedNode.routePrefix && onFilter && <button className="spatial-primary" onClick={() => onFilter(selectedNode.routePrefix!)}>{text.showRoutes(selectedNode.count)}</button>}

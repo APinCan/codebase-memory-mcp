@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { FileLink, GraphData, GraphNode, GraphEdge } from '../galaxy/types';
+import type { ExternalKind, ExternalLink, FileLink, GraphData, GraphNode, GraphEdge } from '../galaxy/types';
 
 export interface RepositorySnapshot extends GraphData {
     generation: string;
@@ -47,9 +47,11 @@ export function readRepositorySnapshot(value: unknown): RepositorySnapshot {
         if (target) target.in_calls = (target.in_calls ?? 0) + 1;
     }
     const fileLinks = readFileLinks(raw);
+    const externalLinks = readExternalLinks(raw);
     return { nodes, edges, total_nodes: number(raw.total_nodes), generation: raw.generation,
         indexedAt: string(raw.indexed_at), nodesTruncated: raw.nodes_truncated !== false,
-        edgesTruncated: raw.edges_truncated !== false, ...(fileLinks ? { file_links: fileLinks } : {}) };
+        edgesTruncated: raw.edges_truncated !== false, ...(fileLinks ? { file_links: fileLinks } : {}),
+        ...(externalLinks ? { external_links: externalLinks } : {}) };
 }
 
 /**
@@ -65,6 +67,25 @@ function readFileLinks(raw: Record<string, unknown>): FileLink[] | undefined {
         if (typeof source !== 'string' || typeof target !== 'string' || typeof type !== 'string'
             || !Number.isSafeInteger(count) || (count as number) < 1) return undefined;
         links.push({ source, target, type, count: count as number });
+    }
+    return links;
+}
+
+const EXTERNAL_KINDS: readonly string[] = ['program', 'env', 'request', 'image'];
+
+/**
+ * The server's table of outside connections: rows of [source file, kind, name, count].
+ * Like the file-to-file table, it is used only when marked complete and every row is valid.
+ */
+function readExternalLinks(raw: Record<string, unknown>): ExternalLink[] | undefined {
+    if (raw.external_links_complete !== true || !Array.isArray(raw.external_links)) return undefined;
+    const links: ExternalLink[] = [];
+    for (const row of raw.external_links) {
+        if (!Array.isArray(row) || row.length !== 4) return undefined;
+        const [source, kind, name, count] = row as unknown[];
+        if (typeof source !== 'string' || !source || typeof kind !== 'string' || !EXTERNAL_KINDS.includes(kind)
+            || typeof name !== 'string' || !name || !Number.isSafeInteger(count) || (count as number) < 1) return undefined;
+        links.push({ source, kind: kind as ExternalKind, name, count: count as number });
     }
     return links;
 }

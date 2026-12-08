@@ -3,11 +3,13 @@ import type { GraphData, GraphEdge, GraphNode } from '../galaxy/types';
 import { areaLevels, areaOf, areaTrail, MAP_RELATIONS } from './repository-map';
 import type { RouteGraphSnapshot } from './route-graph-source';
 import { countKinds, pairId } from './edge-bundles';
+import { externalParts, type ExternalItem } from './external-links';
 
 export type SemanticView = 'overview' | 'dependencies' | 'entryPoints' | 'routes' | 'hotspots';
 export interface SemanticNode {
     id: string;
-    kind: 'area' | 'file' | 'symbol' | 'route';
+    /** 'external': something outside the repository the code reaches (external-links.ts). */
+    kind: 'area' | 'file' | 'symbol' | 'route' | 'external';
     label: string;
     detail: string;
     position: [number, number, number];
@@ -23,8 +25,10 @@ export interface SemanticNode {
     footprint?: [number, number];
     tint?: string;
     kindLabel?: string;
-    /** An area outside the opened area or file; it keeps to its own lane. */
+    /** An area of this repository outside the opened area or file; it keeps to its own lane. */
     external?: boolean;
+    /** Kind 'external' only: the names this box stands for, with how many places reach each. */
+    items?: ExternalItem[];
     /** The first path segment shared by the routes of a route group. */
     routePrefix?: string;
     /** What the chip shows when the full label would read like a neighbour's; the tooltip keeps the full label. */
@@ -56,6 +60,8 @@ export interface SemanticEdge {
     evidence: SemanticEvidence[];
     /** The line colour a map chose for this relationship; the hue of its type otherwise. */
     tint?: string;
+    /** A line to an External box: the names it reaches, with counts (it has no symbol evidence). */
+    items?: ExternalItem[];
 }
 /** Visual folder context only; these containers are never graph nodes. */
 export interface SemanticPlatform {
@@ -119,11 +125,11 @@ const identity = (node: GraphNode) => `${node.label}:${node.qualified_name || `#
 const nodeOrder = (a: GraphNode, b: GraphNode) => compare(identity(a), identity(b));
 const symbolId = (node: GraphNode) => `symbol:${identity(node)}`;
 /**
- * Conventional test locations: a tests, __tests__ or spec directory, a test
- * root (test/ or src/test/), or a test_*, tests.*, *_test, *.test or *.spec
+ * Conventional test locations: a tests, __tests__, spec or fixtures directory, a
+ * test root (test/ or src/test/), or a test_*, tests.*, *_test, *.test or *.spec
  * file. A nested test/ package such as django/test/ is product code.
  */
-const TEST_SOURCE = /(^|\/)(tests|__tests__|specs?)\/|^(src\/)?test\/|(^|\/)(test_[^/]*|tests?\.[^/.]+|[^/]+[._-](test|spec)\.[^/.]+)$/i;
+const TEST_SOURCE = /(^|\/)(tests|__tests__|specs?|fixtures?)\/|^(src\/)?test\/|(^|\/)(test_[^/]*|tests?\.[^/.]+|[^/]+[._-](test|spec)\.[^/.]+)$/i;
 /** The first path segment of a route label, without its method: '/accounts' for 'GET /accounts/login/'. */
 /** Route paths as people read them: '/%C3%A9dit' reads '/édit'. Reserved characters stay encoded
  * (decodeURI), and a path that is not valid percent-encoding stays as indexed. */
@@ -352,6 +358,23 @@ function placeOutside(outside: SemanticNode[], inside: SemanticNode[], platforms
     return { id: 'hierarchy:outside', path: '', label: 'Outside', position: [center, 1.6, top + depth / 2], width, depth, level: 1 };
 }
 
+/**
+ * What the code reaches outside the repository (external-links.ts) stands in a column to
+ * the right of everything else on the map, one box per kind, under the name "External".
+ */
+function placeExternal(boxes: SemanticNode[], all: SemanticNode[], platforms: SemanticPlatform[]): SemanticPlatform | undefined {
+    if (!boxes.length) return undefined;
+    const spacing = 30;
+    const others = all.filter(node => node.kind !== 'external');
+    const extents = [...platforms.map(platform => [platform.position[0] + platform.width / 2, platform.position[2] - platform.depth / 2, platform.position[2] + platform.depth / 2]),
+        ...others.map(node => [node.position[0] + 12, node.position[2] - 12, node.position[2] + 12])];
+    const right = extents.length ? Math.max(...extents.map(extent => extent[0])) : 0;
+    const middle = extents.length ? (Math.min(...extents.map(extent => extent[1])) + Math.max(...extents.map(extent => extent[2]))) / 2 : 0;
+    const x = right + 36;
+    boxes.forEach((node, index) => { node.position = [x, 1.68, middle + (index - (boxes.length - 1) / 2) * spacing]; });
+    return { id: 'hierarchy:external', path: '', label: 'External', position: [x, 1.6, middle], width: 30, depth: boxes.length * spacing + 16, level: 1 };
+}
+
 /** Prune empty containers without repacking the stable unfiltered layout. */
 export function pruneHierarchyPlatforms(platforms: SemanticPlatform[], nodes: SemanticNode[]): SemanticPlatform[] {
     return platforms.filter(platform => nodes.some(node => node.position[1] >= platform.position[1]
@@ -429,6 +452,22 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
         for (const edge of recorded) {
             const route = edge.target.label === 'Route' ? edge.target : edge.source.label === 'Route' ? edge.source : undefined;
             if (route) { record(route, route); record(route, route === edge.target ? edge.source : edge.target); }
+        }
+        // The loaded edges are a sample of the index. The server's table of outside connections
+        // names every file that requests each address, so a route requested only from tests is
+        // known as test code even when none of its callers is in the sample.
+        const routesByName = new Map<string, GraphNode[]>();
+        for (const route of [...graph.nodes, ...recorded.flatMap(edge => [edge.source, edge.target])]) {
+            if (route.label !== 'Route') continue;
+            const same = routesByName.get(route.name) ?? [];
+            if (!same.some(known => identity(known) === identity(route))) same.push(route);
+            routesByName.set(route.name, same);
+        }
+        for (const link of graph.external_links ?? []) {
+            if (link.kind !== 'request') continue;
+            for (const route of routesByName.get(link.name) ?? []) {
+                const list = verdicts.get(identity(route)) ?? []; list.push(TEST_SOURCE.test(link.source)); verdicts.set(identity(route), list);
+            }
         }
         const hidden = new Set<string>();
         const shown = (route: GraphNode) => {
@@ -566,8 +605,18 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
         const outsideGroup = (areaPath: string): SemanticNode => {
             const id = `area:${areaPath}`;
             const group: SemanticNode = groups.get(id) ?? { id, kind: 'area', label: areaPath,
-                detail: 'External source area · inferred from file paths', position: [0, 0, 0],
+                detail: 'Source area outside the opened one · inferred from file paths', position: [0, 0, 0],
                 count: 0, areaPath, members: [], external: true };
+            groups.set(id, group);
+            return group;
+        };
+        // The box for the opened file itself, made on first use: file-level imports and the
+        // file's outside connections belong to the file, not to one of its symbols.
+        const openedFileGroup = (): SemanticNode => {
+            const id = `file:${options.filePath}`;
+            const group: SemanticNode = groups.get(id) ?? { id, kind: 'file', label: options.filePath!,
+                detail: 'File-level dependencies', position: [0, 0, 0], count: 0,
+                filePath: options.filePath, areaPath: areaOf(options.filePath!), members: [] };
             groups.set(id, group);
             return group;
         };
@@ -586,12 +635,9 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
                 // File/module imports remain attributed to the real file, never
                 // guessed onto an arbitrary symbol in the opened file.
                 if (!nodeGroups.has(inside.id) && options.filePath && ['File', 'Module'].includes(inside.label)) {
-                    const id = `file:${options.filePath}`;
-                    const group: SemanticNode = groups.get(id) ?? { id, kind: 'file', label: options.filePath,
-                        detail: 'File-level dependencies', position: [0, 0, 0], count: 0,
-                        filePath: options.filePath, areaPath: areaOf(options.filePath), members: [] };
+                    const group = openedFileGroup();
                     if (!group.members.includes(inside)) { group.members.push(inside); group.count++; }
-                    groups.set(id, group); nodeGroups.set(inside.id, id);
+                    nodeGroups.set(inside.id, group.id);
                 }
                 if (!nodeGroups.has(inside.id)) continue;
                 const group = outsideGroup(outsideArea(outside.file_path!));
@@ -623,6 +669,19 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
                 edge.count += link.count; completeCounts.set(id, edge);
             }
         }
+        // What the code shown reaches outside the repository: one box per kind in the External lane.
+        // A relationship button narrows the map to repository relationships, so it hides them.
+        let reached: ReturnType<typeof externalParts> | undefined;
+        if (graph.external_links && !options.relations?.length) {
+            const partOf = (file: string) => {
+                if (options.visibleFiles && !options.visibleFiles.has(file)) return undefined;
+                if (options.filePath) return file === options.filePath ? openedFileGroup().id : undefined;
+                const level = levelOf(file);
+                const id = level && `${level.kind}:${level.path}`;
+                return id && groups.has(id) ? id : undefined;
+            };
+            reached = externalParts(graph.external_links, partOf);
+        }
         // The server may return only part of the graph (total_nodes counts everything it holds).
         const sampled = graph.total_nodes > graph.nodes.length;
         nodes = [...groups.values()].map(node => {
@@ -635,6 +694,7 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
         });
         edges = aggregate(scopedEvidence, node => nodeGroups.get(node.id));
         if (completeCounts.size) edges = withCompleteCounts(edges, completeCounts);
+        if (reached) { nodes.push(...reached.nodes); edges.push(...reached.edges); }
         if (options.view === 'dependencies') title = options.filePath ?? options.areaPath ?? 'Dependencies between source areas';
     }
 
@@ -644,6 +704,7 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
         const degrees = new Map<string, number>();
         for (const edge of relations) for (const id of [edge.source, edge.target]) degrees.set(id, (degrees.get(id) ?? 0) + edge.count);
         return [...candidates].sort((a, b) => (a.id === rootId ? -1 : b.id === rootId ? 1 : 0)
+            || Number(b.kind === 'external') - Number(a.kind === 'external')
             || Number(matching.has(b.id)) - Number(matching.has(a.id))
             || (a.depth ?? 0) - (b.depth ?? 0) || (degrees.get(b.id) ?? 0) - (degrees.get(a.id) ?? 0) || compare(a.id, b.id))
             .slice(0, bounded(options.maxNodes, 40, 80)).sort((a, b) => compare(a.id, b.id));
@@ -656,7 +717,7 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
         const routeGroup = options.view === 'routes' && options.groupRoutes && /^\/[^/\s]+$/.test(filter) && nodes.some(prefixed);
         for (const node of nodes) {
             if (routeGroup ? prefixed(node)
-                : `${node.label} ${node.filePath ?? node.areaPath ?? ''} ${node.detail} ${node.members.map(member => member.name).join(' ')}`.toLowerCase().includes(filter)) matching.add(node.id);
+                : `${node.label} ${node.filePath ?? node.areaPath ?? ''} ${node.detail} ${node.members.map(member => member.name).join(' ')} ${node.items?.map(item => item.name).join(' ') ?? ''}`.toLowerCase().includes(filter)) matching.add(node.id);
         }
         // Neighbours add relationship context; for a route group they never add routes.
         const routeIds = new Set(routeGroup ? nodes.filter(node => node.kind === 'route').map(node => node.id) : []);
@@ -675,10 +736,12 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
     let platforms: SemanticPlatform[] | undefined;
     if (options.view !== 'entryPoints' && options.view !== 'routes') {
         const layout = nodes.every(node => unfiltered.includes(node)) ? unfiltered : nodes;
-        const inside = layout.filter(node => !node.external);
+        const inside = layout.filter(node => !node.external && node.kind !== 'external');
         platforms = layoutFolderHierarchy(inside, options.filePath ? '' : options.areaPath ?? '');
         const lane = placeOutside(layout.filter(node => node.external), inside, platforms);
         if (lane) platforms.push(lane);
+        const externalLane = placeExternal(layout.filter(node => node.kind === 'external'), layout, platforms);
+        if (externalLane) platforms.push(externalLane);
     }
     const visibleIds = new Set(nodes.map(node => node.id));
     edges = edges.filter(edge => visibleIds.has(edge.source) && visibleIds.has(edge.target))

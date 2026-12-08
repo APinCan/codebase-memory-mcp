@@ -48,6 +48,24 @@ TEST(infrascan_http_route_literal_guard_rejects_filesystem_paths) {
     PASS();
 }
 
+/* Comparing, searching or measuring a path sends no request: a C server that
+ * routes with strcmp(path, "/api/config") does not call its own route. Clients
+ * whose names merely end like these words keep their routes. */
+TEST(infrascan_http_route_literal_guard_rejects_text_comparisons) {
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/config", "strcmp"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/", "strncmp"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/routes/", "strlen"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/adr", "cbm_http_path_match"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/", "path.startsWith"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/api/", "url.startswith"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/v1/", "strings.HasPrefix"));
+    ASSERT_FALSE(cbm_service_pattern_is_http_route_literal("/login", "uri.equals"));
+    ASSERT_TRUE(cbm_service_pattern_is_http_route_literal("/api/orders", "axios.patch"));
+    ASSERT_TRUE(cbm_service_pattern_is_http_route_literal("/api/orders", "client.dispatch"));
+    ASSERT_TRUE(cbm_service_pattern_is_http_route_literal("/api/orders", "fetch"));
+    PASS();
+}
+
 /* #1250: client-side navigation is recognised only in the JS/TS family; genuine
  * HTTP clients and route registrations are never mistaken for it, and with the
  * file-language gate off nothing is suppressed (no other language's recall). */
@@ -387,6 +405,7 @@ TEST(infrascan_http_calls_join_matching_handler_route) {
 
 SUITE(infrascan) {
     RUN_TEST(infrascan_http_route_literal_guard_rejects_filesystem_paths);
+    RUN_TEST(infrascan_http_route_literal_guard_rejects_text_comparisons);
     RUN_TEST(infrascan_http_route_literal_guard_rejects_document_extensions);
     RUN_TEST(infrascan_client_navigation_is_js_family_only);
     RUN_TEST(infrascan_service_pattern_match_rejects_ids_inside_words);

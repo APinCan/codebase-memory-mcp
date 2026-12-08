@@ -56,6 +56,24 @@ it('draws the 100 busiest pairs, lists the rest below the map and draws a listed
     expect(drawnLines()).toBe(101);
     expect(host.querySelector('[aria-label="Architecture inspector"]')?.textContent).toContain('Indexed connection');
 });
+it('names what an External box and a line to it stand for, busiest first', async () => {
+    const reaching: GraphData = { ...graph, external_links: [
+        { source: 'src/api/main.ts', kind: 'program', name: 'git', count: 3 },
+        { source: 'src/api/main.ts', kind: 'program', name: 'make', count: 1 }] };
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={reaching} overview={overview} view="overview" filter="" active onNavigate={vi.fn()} onView={vi.fn()} />));
+    const inspector = () => host.querySelector('[aria-label="Architecture inspector"]')!;
+    await click('Programs run · 2');
+    expect(inspector().querySelector('.spatial-eyebrow')?.textContent).toBe('Outside the repository');
+    const names = () => [...inspector().querySelectorAll('.spatial-external-item')].map(row => row.textContent);
+    expect(names()).toEqual(['git3 places', 'make1 place']);
+    expect(inspector().textContent).toContain('Used by · 1 part');
+    // The line from src/api: no symbol evidence, the names it reaches instead.
+    await act(async () => inspector().querySelector<HTMLButtonElement>('.spatial-links button')!.click());
+    expect(inspector().querySelector('.spatial-eyebrow')?.textContent).toBe('Connection outside the repository');
+    expect(inspector().textContent).toContain('runs · 4 places in the code');
+    expect(names()).toEqual(['git3 places', 'make1 place']);
+    expect(host.querySelector('.spatial-legend-external')).not.toBeNull();
+});
 it('returns from a file symbol to the repository map on empty background', async () => {
     const clear = vi.fn();
     await act(async () => root.render(<SpatialArchitecture project="sample" graph={graph} overview={overview} view="overview" filter="" active onSelect={vi.fn()} onClearSelection={clear} onNavigate={vi.fn()} onView={vi.fn()} selectionPanel={<button>Analyze selected symbol</button>} />));
