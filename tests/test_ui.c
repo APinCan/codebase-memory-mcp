@@ -2271,6 +2271,81 @@ TEST(atlas_repository_map_samples_every_folder) {
     PASS();
 }
 
+/* The map's nodes are a sample; its file-to-file table is not. With room for
+ * two nodes the sample holds no edge at all, yet every cross-file relationship
+ * of a map kind is counted, per file pair and kind. Same-file and non-map
+ * relationships are left out. */
+TEST(atlas_repository_map_counts_every_file_link) {
+    cbm_store_t *store = cbm_store_open_memory();
+    ASSERT_NOT_NULL(store);
+    cbm_store_upsert_project(store, "links-test", "/tmp/links-test");
+    static const struct {
+        const char *label, *name, *file;
+    } defs[] = {
+        {"Function", "a_one", "a/f1.c"},
+        {"Function", "a_two", "a/f2.c"},
+        {"Function", "z_work", "z/z.c"},
+        {"Module", "z", "z/z.c"},
+    };
+    int64_t ids[4];
+    for (size_t i = 0; i < 4; i++) {
+        cbm_node_t node;
+        memset(&node, 0, sizeof(node));
+        node.project = "links-test";
+        node.label = defs[i].label;
+        node.name = defs[i].name;
+        char qn[128];
+        snprintf(qn, sizeof(qn), "links-test::%s", defs[i].name);
+        node.qualified_name = qn;
+        node.file_path = defs[i].file;
+        node.start_line = 1;
+        node.end_line = 40;
+        ids[i] = cbm_store_upsert_node(store, &node);
+        ASSERT_GT(ids[i], 0);
+    }
+    static const struct {
+        int source, target;
+        const char *type;
+    } rels[] = {
+        {0, 2, "CALLS"},   /* a/f1.c -> z/z.c */
+        {1, 2, "CALLS"},   /* a/f2.c -> z/z.c */
+        {1, 3, "IMPORTS"}, /* a/f2.c -> z/z.c */
+        {2, 3, "USAGE"},   /* inside z/z.c: no line on the map */
+        {0, 1, "DEFINES"}, /* not a map relationship */
+    };
+    for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+        cbm_edge_t edge;
+        memset(&edge, 0, sizeof(edge));
+        edge.project = "links-test";
+        edge.source_id = ids[rels[i].source];
+        edge.target_id = ids[rels[i].target];
+        edge.type = rels[i].type;
+        ASSERT_GT(cbm_store_insert_edge(store, &edge), 0);
+    }
+    char *json = cbm_atlas_repository_json_limited(store, "links-test", 2);
+    ASSERT_NOT_NULL(json);
+    yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
+    ASSERT_NOT_NULL(doc);
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    ASSERT_TRUE(yyjson_get_bool(yyjson_obj_get(root, "nodes_truncated")));
+    ASSERT_TRUE(yyjson_get_bool(yyjson_obj_get(root, "file_links_complete")));
+    yyjson_val *links = yyjson_obj_get(root, "file_links");
+    ASSERT_EQ((int)yyjson_arr_size(links), 3);
+    /* Rows come sorted by source file, target file, then kind. */
+    static const char *want[3][3] = {
+        {"a/f1.c", "z/z.c", "CALLS"}, {"a/f2.c", "z/z.c", "CALLS"}, {"a/f2.c", "z/z.c", "IMPORTS"}};
+    for (int i = 0; i < 3; i++) {
+        yyjson_val *row = yyjson_arr_get(links, (size_t)i);
+        for (int col = 0; col < 3; col++)
+            ASSERT_STR_EQ(yyjson_get_str(yyjson_arr_get(row, (size_t)col)), want[i][col]);
+        ASSERT_EQ(yyjson_get_int(yyjson_arr_get(row, 3)), 1);
+    }
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+    cbm_store_close(store);
+    PASS();
+}
+
 TEST(atlas_selection_impact_evidence_and_missing_history) {
     cbm_store_t *store = regions_fixture();
     ASSERT_NOT_NULL(store);
@@ -2793,4 +2868,5 @@ SUITE(ui) {
     RUN_TEST(atlas_selection_impact_git_filters_and_worktree);
     RUN_TEST(atlas_repository_map_snapshot_evidence);
     RUN_TEST(atlas_repository_map_samples_every_folder);
+    RUN_TEST(atlas_repository_map_counts_every_file_link);
 }

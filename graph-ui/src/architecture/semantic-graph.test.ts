@@ -150,6 +150,46 @@ describe('drilling into large areas', () => {
     });
 });
 
+describe('complete counts from the file-to-file table', () => {
+    // The loaded sample holds one CALLS edge from src/service to src/store; the index holds more.
+    const withLinks: GraphData = { ...fixture, file_links: [
+        { source: 'src/service/users.ts', target: 'src/store/db.ts', type: 'CALLS', count: 7 },
+        { source: 'src/service/users.ts', target: 'src/store/db.ts', type: 'IMPORTS', count: 2 },
+        // A pair the sample has no edge for at all.
+        { source: 'src/api/server.ts', target: 'src/store/db.ts', type: 'USAGE', count: 4 },
+        // Inside one area: no line on the overview.
+        { source: 'src/service/users.ts', target: 'src/service/read.ts', type: 'CALLS', count: 3 },
+        // An outside caller of the opened area.
+        { source: 'tests/db.test.ts', target: 'src/store/db.ts', type: 'CALLS', count: 5 },
+    ] };
+    const edge = (model: ReturnType<typeof buildSemanticGraph>, source: string, type: string, target: string) =>
+        model.edges.find(item => item.id === `${source}→${type}→${target}`);
+
+    it('counts every relationship between two areas and keeps the loaded edges as examples', () => {
+        const model = buildSemanticGraph(withLinks, { view: 'overview', knownFiles: ['tests/db.test.ts'] });
+        const calls = edge(model, 'area:src/service', 'CALLS', 'area:src/store')!;
+        expect(calls.count).toBe(7);
+        expect(calls.evidence.map(item => item.id)).toEqual([2]);
+        expect(edge(model, 'area:src/service', 'IMPORTS', 'area:src/store')?.count).toBe(2);
+        expect(edge(model, 'area:src/api', 'USAGE', 'area:src/store')).toMatchObject({ count: 4, evidence: [] });
+        expect(edge(model, 'area:tests', 'CALLS', 'area:src/store')?.count).toBe(5);
+        expect(model.edges.some(item => item.source === item.target)).toBe(false);
+        expect(model.relationCounts?.CALLS).toBe(7 + 1 + 1 + 5); // + the sample-only api→service and store→api
+    });
+    it('counts an outside area toward the opened one, and leaves a symbol view to its loaded edges', () => {
+        const opened = buildSemanticGraph(withLinks, { view: 'overview', areaPath: 'src/store' });
+        expect(edge(opened, 'area:tests', 'CALLS', 'file:src/store/db.ts')).toMatchObject({ count: 5, evidence: [] });
+        expect(opened.nodes.find(item => item.id === 'area:tests')?.external).toBe(true);
+        expect(edge(opened, 'area:src/service', 'CALLS', 'file:src/store/db.ts')?.count).toBe(7);
+        const file = buildSemanticGraph(withLinks, { view: 'overview', filePath: 'src/store/db.ts' });
+        expect(file.edges.every(item => item.count === item.evidence.length)).toBe(true);
+    });
+    it('follows the chosen relationship kinds', () => {
+        const model = buildSemanticGraph(withLinks, { view: 'overview', relations: ['IMPORTS'] });
+        expect(model.edges.map(item => item.id)).toEqual(['area:src/service→IMPORTS→area:src/store']);
+    });
+});
+
 describe('semantic architecture projection', () => {
     it('represents disconnected and inventory-only files without inventing graph evidence', () => {
         const graph: GraphData = { nodes: [node(1, 'src/api/main.ts'), { ...node(2, 'isolated/empty.ts'), label: 'File' }], edges: [], total_nodes: 2 };

@@ -12,6 +12,10 @@
 #define MAP_RELATIONS "('CALLS','IMPORTS','USAGE','INHERITS','IMPLEMENTS','DATA_FLOWS')"
 /* The map keeps at most this many nodes; the rest are counted but not sent. */
 #define MAP_NODE_LIMIT 20000
+/* Symbols that can end a map line: MAP_LABELS without routes, which have no file. */
+#define MAP_LINK_LABELS "('File','Module','Function','Method','Class','Interface','Struct','Enum')"
+/* Past this many file pairs the table is marked incomplete and left empty. */
+#define MAP_FILE_LINK_LIMIT 200000
 
 /*
  * Which nodes the map keeps when the project has more than the limit (?2).
@@ -44,6 +48,52 @@ static void map_text(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, 
     const char *value = (const char *)sqlite3_column_text(st, col);
     if (value && *value)
         yyjson_mut_obj_add_strcpy(doc, obj, key, value);
+}
+
+/*
+ * Every relationship the map can draw, counted per pair of files over the whole
+ * index: "file_links" rows of [source file, target file, type, count].
+ *
+ * The nodes and edges of the map are a sample (MAP_NODE_LIMIT), so counting the
+ * map's lines from them undercounts, and by a different amount after every
+ * reindex. These counts are not sampled. Relationships inside one file never
+ * join two parts of the map and are left out. A project with more pairs than
+ * MAP_FILE_LINK_LIMIT gets an empty table and "file_links_complete": false; the
+ * client then counts from the sample as before.
+ */
+static bool map_add_file_links(sqlite3 *db, yyjson_mut_doc *doc, yyjson_mut_val *root,
+                               const char *project) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db,
+                           "SELECT s.file_path,t.file_path,e.type,count(*) FROM edges e "
+                           "JOIN nodes s ON s.id=e.source_id JOIN nodes t ON t.id=e.target_id "
+                           "WHERE e.project=?1 AND e.type IN " MAP_RELATIONS
+                           " AND s.label IN " MAP_LINK_LABELS " AND t.label IN " MAP_LINK_LABELS
+                           " AND coalesce(s.file_path,'')<>'' "
+                           "AND coalesce(t.file_path,'')<>'' AND s.file_path<>t.file_path "
+                           "GROUP BY s.file_path,t.file_path,e.type ORDER BY 1,2,3 LIMIT ?2",
+                           -1, &st, NULL) != SQLITE_OK)
+        return false;
+    sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, MAP_FILE_LINK_LIMIT + 1);
+    yyjson_mut_val *links = yyjson_mut_arr(doc);
+    int rows = 0;
+    int rc;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW && ++rows <= MAP_FILE_LINK_LIMIT) {
+        yyjson_mut_val *row = yyjson_mut_arr(doc);
+        for (int col = 0; col < 3; col++)
+            yyjson_mut_arr_add_strcpy(doc, row, (const char *)sqlite3_column_text(st, col));
+        yyjson_mut_arr_add_int(doc, row, sqlite3_column_int64(st, 3));
+        yyjson_mut_arr_append(links, row);
+    }
+    sqlite3_finalize(st);
+    /* SQLITE_ROW here means the loop stopped at the limit: more pairs remain. */
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW)
+        return false;
+    bool complete = rc == SQLITE_DONE;
+    yyjson_mut_obj_add_val(doc, root, "file_links", complete ? links : yyjson_mut_arr(doc));
+    yyjson_mut_obj_add_bool(doc, root, "file_links_complete", complete);
+    return true;
 }
 
 char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
@@ -168,6 +218,8 @@ char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project,
     yyjson_mut_obj_add_str(
         doc, root, "edge_scope",
         "recorded relation types between retained semantic nodes; other endpoints omitted");
+    if (!map_add_file_links(db, doc, root, project))
+        goto fail;
     if (sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
         goto fail;
     char *json = yyjson_mut_write_opts(doc, 0, cbm_json_writer_allocator(), NULL, NULL);

@@ -75,6 +75,20 @@ export interface GraphData {
     edges: GraphEdge[];
     total_nodes: number;
     missed_graph?: MissedGraph;
+    /**
+     * How many relationships of each kind run from one file to another, counted over the
+     * whole index (not only the loaded nodes and edges). Present only when the server sent
+     * the complete table; the architecture map then counts its lines from it.
+     */
+    file_links?: FileLink[];
+}
+
+/** All relationships of one kind from symbols of `source` to symbols of `target`. */
+export interface FileLink {
+    source: string;
+    target: string;
+    type: string;
+    count: number;
 }
 
 /** File skeleton for recorded coverage gaps; reasons and ranges are not part of this layout. */

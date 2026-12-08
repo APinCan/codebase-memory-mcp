@@ -21,6 +21,17 @@ describe('logical repository snapshot', () => {
         expect(resolveRepositorySelection(old, snapshot)).toMatchObject({ id: 12, start_line: 40, documentation: 'Current docs' });
         expect(resolveRepositorySelection({ ...old, qualified_name: 'p.removed' }, snapshot)).toBeUndefined();
     });
+    it('reads the complete file-to-file table, and ignores one that is partial or malformed', () => {
+        const base = { generation: 'g', nodes: [], edges: [] };
+        const rows = [['src/a.c', 'src/b.c', 'CALLS', 3], ['src/a.c', 'src/b.c', 'IMPORTS', 1]];
+        expect(readRepositorySnapshot({ ...base, file_links: rows, file_links_complete: true }).file_links).toEqual([
+            { source: 'src/a.c', target: 'src/b.c', type: 'CALLS', count: 3 },
+            { source: 'src/a.c', target: 'src/b.c', type: 'IMPORTS', count: 1 }]);
+        // A partial table would undercount, so the map keeps its sample counts instead.
+        expect(readRepositorySnapshot({ ...base, file_links: rows, file_links_complete: false }).file_links).toBeUndefined();
+        expect(readRepositorySnapshot({ ...base, file_links: [['src/a.c', 'src/b.c', 'CALLS', 0]], file_links_complete: true }).file_links).toBeUndefined();
+        expect(readRepositorySnapshot(base).file_links).toBeUndefined();
+    });
     it('refuses missing snapshot metadata instead of labeling an empty graph as complete', () => {
         expect(() => readRepositorySnapshot({ nodes: [], edges: [] })).toThrow('snapshot metadata');
         expect(readRepositorySnapshot({ nodes: [], edges: [], generation: 'fixture' }).nodesTruncated).toBe(true);

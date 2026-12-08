@@ -202,6 +202,20 @@ function aggregate(evidence: SemanticEvidence[], mapNode: (node: GraphNode, edge
         .sort((a, b) => compare(a.id, b.id));
 }
 
+/**
+ * Lines counted from the complete file-to-file table. A loaded edge keeps its examples
+ * (evidence) and takes the complete count; a pair the sample missed gets a line with no
+ * examples. A loaded edge the table does not cover keeps its own count.
+ */
+function withCompleteCounts(sampled: SemanticEdge[], complete: Map<string, SemanticEdge>): SemanticEdge[] {
+    const merged = new Map(sampled.map(edge => [edge.id, edge]));
+    for (const [id, counted] of complete) {
+        const loaded = merged.get(id);
+        merged.set(id, loaded ? { ...loaded, count: Math.max(loaded.count, counted.count) } : counted);
+    }
+    return [...merged.values()].sort((a, b) => compare(a.id, b.id));
+}
+
 function bounded(value: number | undefined, fallback: number, maximum: number): number {
     return Number.isFinite(value) ? Math.max(1, Math.min(maximum, Math.floor(value!))) : fallback;
 }
@@ -540,19 +554,28 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
                 position: [0, 0, 0], count: 0, areaPath: level.kind === 'area' ? level.path : scope ?? areaOf(path),
                 filePath: level.kind === 'file' ? path : undefined, members: [] });
         }
+        // An outside area is named where its trail leaves the opened one: a sibling, not a repository root area.
+        const reference = scope ? areaLevels(scope) : options.filePath ? trailOf(options.filePath) : [];
+        const outsideArea = (path: string) => {
+            const trail = trailOf(path);
+            let shared = 0;
+            while (shared < trail.length && trail[shared] === reference[shared]) shared++;
+            return trail[Math.min(shared, trail.length - 1)];
+        };
+        // The box that stands for an outside area, made on first use.
+        const outsideGroup = (areaPath: string): SemanticNode => {
+            const id = `area:${areaPath}`;
+            const group: SemanticNode = groups.get(id) ?? { id, kind: 'area', label: areaPath,
+                detail: 'External source area · inferred from file paths', position: [0, 0, 0],
+                count: 0, areaPath, members: [], external: true };
+            groups.set(id, group);
+            return group;
+        };
         let scopedEvidence = evidence;
         if (options.areaPath || options.filePath) {
             const inScope = (node: GraphNode) => sourceNode(node)
                 && (!options.visibleFiles || options.visibleFiles.has(node.file_path!))
                 && (options.filePath ? node.file_path === options.filePath : levelOf(node.file_path!) !== undefined);
-            // An outside area is named where its trail leaves the opened one: a sibling, not a repository root area.
-            const reference = scope ? areaLevels(scope) : trailOf(options.filePath!);
-            const outsideArea = (path: string) => {
-                const trail = trailOf(path);
-                let shared = 0;
-                while (shared < trail.length && trail[shared] === reference[shared]) shared++;
-                return trail[Math.min(shared, trail.length - 1)];
-            };
             scopedEvidence = evidence.filter(edge => inScope(edge.source) || inScope(edge.target));
             for (const edge of scopedEvidence) {
                 if (inScope(edge.source) === inScope(edge.target)) continue;
@@ -571,13 +594,33 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
                     groups.set(id, group); nodeGroups.set(inside.id, id);
                 }
                 if (!nodeGroups.has(inside.id)) continue;
-                const areaPath = outsideArea(outside.file_path!);
-                const id = `area:${areaPath}`;
-                const group: SemanticNode = groups.get(id) ?? { id, kind: 'area', label: areaPath,
-                    detail: 'External source area · inferred from file paths', position: [0, 0, 0],
-                    count: 0, areaPath, members: [], external: true };
+                const group = outsideGroup(outsideArea(outside.file_path!));
                 if (!group.members.includes(outside)) { group.members.push(outside); group.count++; }
-                groups.set(id, group); nodeGroups.set(outside.id, id);
+                nodeGroups.set(outside.id, group.id);
+            }
+        }
+        // The loaded edges link only the loaded symbols, a sample of the index. When the server
+        // sent its file-to-file table, every line counts all relationships between its two parts.
+        const completeCounts = new Map<string, SemanticEdge>();
+        if (graph.file_links && !options.filePath) {
+            const insideGroup = (path: string) => {
+                if (options.visibleFiles && !options.visibleFiles.has(path)) return undefined;
+                const level = levelOf(path);
+                const id = level && `${level.kind}:${level.path}`;
+                return id && groups.has(id) ? id : undefined;
+            };
+            for (const link of graph.file_links) {
+                if (!allowed.has(link.type as typeof MAP_RELATIONS[number])) continue;
+                let source = insideGroup(link.source), target = insideGroup(link.target);
+                if (!source && !target) continue; // neither end is in the opened area
+                // One end outside the opened area counts toward that outside area's box.
+                const visible = (path: string) => !options.visibleFiles || options.visibleFiles.has(path);
+                if (scope && !source && visible(link.source)) source = outsideGroup(outsideArea(link.source)).id;
+                if (scope && !target && visible(link.target)) target = outsideGroup(outsideArea(link.target)).id;
+                if (!source || !target || source === target) continue;
+                const id = `${source}→${link.type}→${target}`;
+                const edge = completeCounts.get(id) ?? { id, source, target, type: link.type, count: 0, evidence: [] };
+                edge.count += link.count; completeCounts.set(id, edge);
             }
         }
         // The server may return only part of the graph (total_nodes counts everything it holds).
@@ -591,6 +634,7 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
                 detail: node.detail || (notLoaded ? `${fileText} · symbols not in the loaded sample` : `${fileText} · ${node.count} indexed nodes`) };
         });
         edges = aggregate(scopedEvidence, node => nodeGroups.get(node.id));
+        if (completeCounts.size) edges = withCompleteCounts(edges, completeCounts);
         if (options.view === 'dependencies') title = options.filePath ?? options.areaPath ?? 'Dependencies between source areas';
     }
 

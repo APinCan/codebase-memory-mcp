@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { GraphData, GraphNode, GraphEdge } from '../galaxy/types';
+import type { FileLink, GraphData, GraphNode, GraphEdge } from '../galaxy/types';
 
 export interface RepositorySnapshot extends GraphData {
     generation: string;
@@ -46,9 +46,27 @@ export function readRepositorySnapshot(value: unknown): RepositorySnapshot {
         if (source) source.out_calls = (source.out_calls ?? 0) + 1;
         if (target) target.in_calls = (target.in_calls ?? 0) + 1;
     }
+    const fileLinks = readFileLinks(raw);
     return { nodes, edges, total_nodes: number(raw.total_nodes), generation: raw.generation,
         indexedAt: string(raw.indexed_at), nodesTruncated: raw.nodes_truncated !== false,
-        edgesTruncated: raw.edges_truncated !== false };
+        edgesTruncated: raw.edges_truncated !== false, ...(fileLinks ? { file_links: fileLinks } : {}) };
+}
+
+/**
+ * The server's file-to-file table: rows of [source file, target file, kind, count].
+ * A partial table would undercount some pairs, so it is used only when marked complete.
+ */
+function readFileLinks(raw: Record<string, unknown>): FileLink[] | undefined {
+    if (raw.file_links_complete !== true || !Array.isArray(raw.file_links)) return undefined;
+    const links: FileLink[] = [];
+    for (const row of raw.file_links) {
+        if (!Array.isArray(row) || row.length !== 4) return undefined;
+        const [source, target, type, count] = row as unknown[];
+        if (typeof source !== 'string' || typeof target !== 'string' || typeof type !== 'string'
+            || !Number.isSafeInteger(count) || (count as number) < 1) return undefined;
+        links.push({ source, target, type, count: count as number });
+    }
+    return links;
 }
 
 /** Numeric IDs and source locations may change on reindexing. */

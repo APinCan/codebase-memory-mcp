@@ -25,3 +25,17 @@ it('keeps missing measurements distinct from zero and does not infer missing sou
     const catalog = collectHotspots([{ name: 'unknown', complexity: 7 }, { name: 'known', filePath: 'src/core/a.ts', complexity: 8 }], graph);
     expect(hotspotAreas(catalog, graph)).toEqual([{ path: 'src/core', findings: 1, files: 1, dependentFiles: 0, peakFanIn: undefined }]);
 });
+
+it('counts outside dependent files from the complete file-to-file table when the server sent it', () => {
+    // The loaded sample holds no edge into src/core; the index holds three outside callers.
+    const graph: GraphData = { total_nodes: 9, nodes: [node(1, 'src/core/a.ts')], edges: [], file_links: [
+        { source: 'apps/web/a.ts', target: 'src/core/a.ts', type: 'CALLS', count: 4 },
+        { source: 'apps/web/a.ts', target: 'src/core/a.ts', type: 'IMPORTS', count: 1 },
+        { source: 'apps/cli/main.ts', target: 'src/core/a.ts', type: 'USAGE', count: 2 },
+        { source: 'tests/core.ts', target: 'src/core/a.ts', type: 'CALLS', count: 1 },
+        { source: 'src/core/b.ts', target: 'src/core/a.ts', type: 'CALLS', count: 6 },
+        { source: 'docs/x.ts', target: 'src/core/a.ts', type: 'DEFINES', count: 1 },
+    ] };
+    const catalog = collectHotspots([{ name: 'n1', qualifiedName: 'sample.n1', fanIn: 9 }], graph);
+    expect(hotspotAreas(catalog, graph)[0].dependentFiles).toBe(3);
+});
