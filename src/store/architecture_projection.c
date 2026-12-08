@@ -243,6 +243,15 @@ static bool ap_test_path(const char *path, bool *package) {
            strstr(base, ".spec.");
 }
 
+/* A program's own start: an indexed entry point named main (Main in Java and
+ * C#) outside the tests. A repository exports many indexed entry points (every
+ * exported function of a library or a UI), so without this the program's main
+ * can fall past the AP_ENTRYPOINTS slots that Behavior chooses its start from. */
+static bool ap_program_main(const ap_node *node) {
+    return node->entry && !node->test && node->name &&
+           (!strcmp(node->name, "main") || !strcmp(node->name, "Main"));
+}
+
 static int ap_counts(ap_context *c, const char *project) {
     sqlite3_stmt *stmt = NULL;
     const char *sql = "SELECT (SELECT count(*) FROM nodes WHERE project=?1),"
@@ -1952,15 +1961,18 @@ static int ap_render(ap_context *c, const char *project, char **out_json) {
             rc = CBM_STORE_ERR;
             goto done;
         }
-        /* Indexed entry points first, then route handlers, each in id order:
-         * paths take their slots in this order, so many handlers cannot crowd
-         * main out of the default paths. */
-        enum { AP_ENTRY_INDEXED, AP_ENTRY_HANDLER, AP_ENTRY_PASSES };
-        for (int pass = AP_ENTRY_INDEXED; pass < AP_ENTRY_PASSES; pass++) {
+        /* The program's main first, then the other indexed entry points, then
+         * route handlers, each in id order: entry points and paths take their
+         * slots in this order, so neither many exported functions nor many
+         * handlers can crowd main out. */
+        enum { AP_ENTRY_MAIN, AP_ENTRY_INDEXED, AP_ENTRY_HANDLER, AP_ENTRY_PASSES };
+        for (int pass = AP_ENTRY_MAIN; pass < AP_ENTRY_PASSES; pass++) {
             for (int i = 0; i < c->n; i++) {
                 ap_node *node = &c->nodes[i];
-                if (node->component < 0 ||
-                    !(pass == AP_ENTRY_HANDLER ? node->handler : node->entry)) {
+                bool wanted = pass == AP_ENTRY_MAIN      ? ap_program_main(node)
+                              : pass == AP_ENTRY_INDEXED ? node->entry && !ap_program_main(node)
+                                                         : node->handler;
+                if (node->component < 0 || !wanted) {
                     continue;
                 }
                 entry_total++;

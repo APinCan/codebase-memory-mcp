@@ -1363,6 +1363,53 @@ TEST(projection_route_handlers_are_entry_points) {
     PASS();
 }
 
+/* An indexed entry point named like a program's start: the helper above names
+ * a node by its qualified name, and this one needs the plain name "main". */
+static int64_t projection_named_entry(cbm_store_t *store, const char *name, const char *qn,
+                                      const char *file) {
+    cbm_node_t n = {.project = "projection",
+                    .label = "Function",
+                    .name = name,
+                    .qualified_name = qn,
+                    .file_path = file,
+                    .start_line = 10,
+                    .end_line = 20,
+                    .properties_json = "{\"is_entry_point\":true}"};
+    return cbm_store_upsert_node(store, &n);
+}
+
+TEST(projection_program_main_is_listed_before_exported_entry_points) {
+    cbm_store_t *store = projection_store();
+    ASSERT_NOT_NULL(store);
+    /* More exported entry points than the list has slots, created first, so
+     * id order alone would fill the list with them (a UI library exports many). */
+    char qn[64];
+    for (int i = 0; i < 130; i++) {
+        snprintf(qn, sizeof(qn), "projection.ui.helpers.helper%03d", i);
+        projection_named_entry(store, qn + strlen("projection.ui.helpers."), qn, "ui/helpers.ts");
+    }
+    int64_t test_main = projection_named_entry(store, "main", "projection.tests.test_smoke.main",
+                                               "tests/test_smoke.py");
+    int64_t program_main =
+        projection_named_entry(store, "main", "projection.src.main.main", "src/main.c");
+    char *json = NULL;
+    ASSERT_EQ(cbm_store_architecture_projection(store, "projection", NULL, &json), CBM_STORE_OK);
+    yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
+    ASSERT_NOT_NULL(doc);
+    yyjson_val *entries = projection_field(doc, "entrypoints");
+    ASSERT_EQ(yyjson_arr_size(entries), 128);
+    /* The program's main takes the first slot; a test's main gets no head start. */
+    ASSERT_EQ(yyjson_get_sint(yyjson_obj_get(yyjson_arr_get(entries, 0), "id")), program_main);
+    ASSERT_TRUE(yyjson_get_sint(yyjson_obj_get(yyjson_arr_get(entries, 1), "id")) != test_main);
+    ASSERT_EQ(yyjson_get_int(yyjson_obj_get(projection_field(doc, "totals"), "entrypoints")), 132);
+    ASSERT_EQ(
+        yyjson_get_int(yyjson_obj_get(projection_field(doc, "limits"), "omitted_entrypoints")), 4);
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+    cbm_store_close(store);
+    PASS();
+}
+
 TEST(projection_response_memory_returns_to_caller_baseline) {
     cbm_store_t *store = projection_store();
     ASSERT_NOT_NULL(store);
@@ -1474,4 +1521,5 @@ SUITE(architecture_projection) {
     RUN_TEST(projection_many_small_components_stay_within_response_budget);
     RUN_TEST(projection_python_test_files_follow_name_conventions);
     RUN_TEST(projection_route_handlers_are_entry_points);
+    RUN_TEST(projection_program_main_is_listed_before_exported_entry_points);
 }
