@@ -76,6 +76,11 @@ export interface SemanticGraph {
     nodes: SemanticNode[];
     platforms?: SemanticPlatform[];
     edges: SemanticEdge[];
+    /**
+     * The relationships of the pairs past the line cap: the least connected pairs of parts shown,
+     * left off the map so it stays readable. The connection lists still show them.
+     */
+    undrawnEdges?: SemanticEdge[];
     /** Relationships per kind among the parts shown, before the line cap: { CALLS: 4210, IMPORTS: 980 }. */
     relationCounts?: Record<string, number>;
     totalNodes: number;
@@ -639,11 +644,13 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
     const relationCounts = Object.fromEntries(countKinds(edges));
     // The map draws each pair of parts as one line, so the cap counts pairs and keeps every
     // relationship of a kept pair: a line never shows only some of what links its two ends.
+    // The pairs past the cap are kept aside (undrawnEdges), not dropped.
     const pairLimit = bounded(options.maxEdges, 100, 200);
     const keptPairs = new Set<string>();
+    const undrawnEdges: SemanticEdge[] = [];
     edges = edges.filter(edge => {
         const pair = pairId(edge.source, edge.target);
-        if (!keptPairs.has(pair) && keptPairs.size >= pairLimit) return false;
+        if (!keptPairs.has(pair) && keptPairs.size >= pairLimit) { undrawnEdges.push(edge); return false; }
         keptPairs.add(pair);
         return true;
     });
@@ -677,6 +684,6 @@ export function buildSemanticGraph(graph: GraphData, options: SemanticGraphOptio
     if (graph.total_nodes > graph.nodes.length) warnings.push('The loaded repository snapshot contains only part of the indexed graph.');
     return { view: options.view, scopeKey: `${options.view}:${options.areaPath ?? ''}:${options.filePath ?? ''}:${rootId ?? ''}:${filter ?? ''}`,
         title, positionMeaning, nodes, ...(platforms ? { platforms: pruneHierarchyPlatforms(platforms, nodes) } : {}),
-        edges, relationCounts, totalNodes, totalEdges, omittedNodes: totalNodes - nodes.length,
-        omittedEdges: totalEdges - edges.length, warnings: [...new Set(warnings)], ...(options.view === 'routes' ? { hiddenRoutes } : {}) };
+        edges, ...(undrawnEdges.length ? { undrawnEdges } : {}), relationCounts, totalNodes, totalEdges, omittedNodes: totalNodes - nodes.length,
+        omittedEdges: totalEdges - edges.length - undrawnEdges.length, warnings: [...new Set(warnings)], ...(options.view === 'routes' ? { hiddenRoutes } : {}) };
 }

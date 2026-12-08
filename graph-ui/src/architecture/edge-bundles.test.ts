@@ -47,7 +47,9 @@ describe('connection bundles: one line per pair of parts', () => {
         const pairs = bundleEdges(model.edges);
         expect(pairs).toHaveLength(2);
         expect(pairs[0]!.kinds.map(([type]) => type).sort()).toEqual(['CALLS', 'IMPORTS', 'USAGE']);
-        expect(model.omittedEdges).toBe(1);
+        // The third pair is not drawn, but kept for the connection lists, not omitted.
+        expect(model.undrawnEdges?.map(edge => [edge.type, edge.count])).toEqual([['CALLS', 1]]);
+        expect(model.omittedEdges).toBe(0);
         expect(model.relationCounts).toEqual({ CALLS: 3, IMPORTS: 1, USAGE: 1 });
     });
 });

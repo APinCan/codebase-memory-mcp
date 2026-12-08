@@ -27,6 +27,9 @@ export const ROLE_ORDER: PartRole[] = ['product', 'tests', 'tooling', 'other'];
 const TEST_PATH = /(^|[/._-])(tests?|specs?|__tests__|testdata|fixtures?|e2e)([/._-]|$)/i;
 const TOOLING_PATH = /(^|\/)(scripts?|tools?|\.github|\.gitlab|\.circleci|ci|deploy|docker|packaging)(\/|$)/i;
 const DOCS_PATH = /(^|\/)(docs?|documentation)(\/|$)/i;
+// A folder named after an installer or package registry packages the product for it:
+// pkg/npm, pkg/homebrew, packaging/winget. Build & tooling, whatever language is inside.
+const INSTALLER_PATH = /(^|\/)(npm|pypi|homebrew|chocolatey|scoop|winget|aur|snap|flatpak|debian|rpm|nix|nuget|conda|msi|appimage)(\/|$)/i;
 // Without a telling name, the main file type decides.
 const TOOLING_TYPES = new Set(['Shell', 'PowerShell', 'YAML', 'TOML', 'JSON', 'Makefile', 'Dockerfile', 'CMake']);
 const DOC_TYPES = new Set(['Markdown', 'MDX', 'Text']);
@@ -39,7 +42,7 @@ const DATA_TYPES = new Set([...DOC_TYPES, 'JSON', 'YAML', 'TOML', 'XML', 'Unknow
  */
 export function partRole(path: string, mainLanguage?: string): PartRole {
     if (TEST_PATH.test(path)) return 'tests';
-    if (TOOLING_PATH.test(path)) return 'tooling';
+    if (TOOLING_PATH.test(path) || INSTALLER_PATH.test(path)) return 'tooling';
     if (DOCS_PATH.test(path)) return 'other';
     if (!mainLanguage || mainLanguage === 'Unknown' || DOC_TYPES.has(mainLanguage)) return 'other';
     if (TOOLING_TYPES.has(mainLanguage)) return 'tooling';
@@ -50,9 +53,23 @@ export function partRole(path: string, mainLanguage?: string): PartRole {
 export function nodeRole(node: SemanticNode, catalog?: SourceCatalog): PartRole | undefined {
     const path = node.kind === 'area' ? node.areaPath : node.kind === 'file' ? node.filePath : undefined;
     if (!path) return undefined;
+    // A folder whose name says nothing (pkg/) but whose files mostly package the product for installers.
+    if (node.kind === 'area' && catalog && !TEST_PATH.test(path) && mostlyInstallers(path, catalog)) return 'tooling';
     // Data and prose files (lock files, fixtures, docs) often outweigh the code beside them, so
     // the largest code type decides when there is one: graph-ui is TypeScript, not its JSON.
     const languages = (catalog && measureSourceNode(node, catalog)?.languages) || [];
     const main = languages.find(language => !DATA_TYPES.has(language.name)) ?? languages[0];
     return partRole(path, main?.name ?? sourceLanguage(path));
+}
+
+/**
+ * True when most files of a folder sit in installer folders (pkg/ holding npm/, pypi/ and
+ * homebrew/): the folder packages the product. A Go "pkg/" of product code has the same
+ * name, so the files inside decide, not the name.
+ */
+function mostlyInstallers(folder: string, catalog: SourceCatalog): boolean {
+    const prefix = `${folder}/`;
+    const inside = [...catalog.files.keys()].filter(file => file.startsWith(prefix));
+    const packaging = inside.filter(file => INSTALLER_PATH.test(file.slice(prefix.length)));
+    return packaging.length * 2 > inside.length;
 }

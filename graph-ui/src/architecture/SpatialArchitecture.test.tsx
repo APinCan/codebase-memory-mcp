@@ -8,7 +8,7 @@ import type { ArchitectureSceneProps } from './ArchitectureScene';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
 
-vi.mock('./ArchitectureScene', () => ({ ArchitectureScene: (props: ArchitectureSceneProps) => <div data-testid="scene" data-active={String(props.active)}>{props.model.nodes.map(node => <button key={node.id} data-node={node.id} onClick={() => props.onSelect(node.id)}>{node.label}</button>)}<button aria-label="Empty background" onClick={props.onClearSelection} /></div> }));
+vi.mock('./ArchitectureScene', () => ({ ArchitectureScene: (props: ArchitectureSceneProps) => <div data-testid="scene" data-active={String(props.active)} data-edges={props.model.edges.length}>{props.model.nodes.map(node => <button key={node.id} data-node={node.id} onClick={() => props.onSelect(node.id)}>{node.label}</button>)}<button aria-label="Empty background" onClick={props.onClearSelection} /></div> }));
 vi.mock('./route-graph-source', () => ({ loadRouteGraph: vi.fn(async () => ({ relationships: [], truncated: false, warnings: [] })) }));
 
 const node: GraphNode = { id: 1, label: 'Function', name: 'start', qualified_name: 'sample.start', file_path: 'src/api/main.ts', start_line: 12, end_line: 30, status: 'entry', x: 0, y: 0, z: 0, size: 1, color: '' };
@@ -36,6 +36,25 @@ it('drills inferred areas to files and symbols before enabling real-node impact 
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(node);
     expect(host.textContent).toContain('Analyze selected symbol');
     await click('Open source'); expect(onNavigate).toHaveBeenCalledWith('src/api/main.ts', 12, 'start');
+});
+it('draws the 100 busiest pairs, lists the rest below the map and draws a listed pair when picked', async () => {
+    // 16 parts, each calling every later one: 120 pairs of parts, 20 past the line cap.
+    const ids = Array.from({ length: 16 }, (_, index) => index + 1);
+    const dense: GraphData = { total_nodes: 16,
+        nodes: ids.map(id => ({ ...node, id, name: `f${id}`, qualified_name: `sample.f${id}`, file_path: `part${String(id).padStart(2, '0')}/x.ts` })),
+        edges: ids.flatMap(a => ids.filter(b => b > a).map(b => ({ source: a, target: b, type: 'CALLS' }))) };
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={dense} overview={overview} view="overview" filter="" active onNavigate={vi.fn()} onView={vi.fn()} />));
+    const drawnLines = () => Number(host.querySelector('[data-testid="scene"]')!.getAttribute('data-edges'));
+    expect(drawnLines()).toBe(100);
+    const bottom = host.querySelector('.spatial-bottom')?.textContent;
+    expect(bottom).toContain('120 connections (100 busiest drawn)');
+    expect(bottom).toContain('20 least connected pairs');
+    expect(bottom).not.toContain('Partial map');
+    const undrawn = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Architecture relationships"] button')].filter(row => row.textContent?.includes('not drawn'));
+    expect(undrawn).toHaveLength(20);
+    await act(async () => undrawn[0]!.click());
+    expect(drawnLines()).toBe(101);
+    expect(host.querySelector('[aria-label="Architecture inspector"]')?.textContent).toContain('Indexed connection');
 });
 it('returns from a file symbol to the repository map on empty background', async () => {
     const clear = vi.fn();

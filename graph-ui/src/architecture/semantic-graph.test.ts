@@ -221,7 +221,8 @@ describe('semantic architecture projection', () => {
         expect(model.nodes).toHaveLength(40);
         expect(model.omittedNodes).toBe(30);
         expect(model.edges).toHaveLength(5);
-        expect(model.omittedEdges + model.edges.length).toBe(69);
+        // Drawn, kept aside past the line cap, or outside the shown parts: every edge is in one of the three.
+        expect(model.omittedEdges + model.edges.length + (model.undrawnEdges?.length ?? 0)).toBe(69);
         expect(model.edges.every(edge => model.nodes.some(item => item.id === edge.source)
             && model.nodes.some(item => item.id === edge.target))).toBe(true);
     });

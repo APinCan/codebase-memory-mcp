@@ -60,9 +60,8 @@ export const SCENE_PALETTE = {
     folderLabel: '#94b4a7',
     edgeLabel: '#0d1714f5',
     /**
-     * Overview lines, one per pair of parts. Neutral, so they never read as one of the
-     * role colours of the bricks; a single relationship kind chosen with the buttons
-     * takes its own hue instead.
+     * Overview and System structure lines, one per pair of parts. Neutral, so they never
+     * read as one of the role colours of the bricks, whichever relationship kinds are shown.
      */
     bundle: '#c4d4cc',
     /** Source excerpts beside a scene. */

@@ -88,6 +88,13 @@ export const architectureText = {
     includeLibraryFunctions: (hidden: number) => hidden ? `Include library functions (${hidden.toLocaleString()} hidden)` : 'Include library functions',
     includeLibraryCalls: (hidden: number) => hidden ? `Include library calls (${hidden.toLocaleString()} hidden)` : 'Include library calls',
     libraryFunctionsHint: 'Standard library functions such as strcmp or len. The project calls them from everywhere but does not change them.',
+    /**
+     * Overview bottom bar and Connections list: the map draws the busiest pairs of parts only, so
+     * it stays readable; the least connected pairs are listed below the map and drawn when picked.
+     */
+    drawnConnections: (drawn: number) => `${drawn.toLocaleString()} busiest drawn`,
+    undrawnConnections: (undrawn: number) => `${undrawn.toLocaleString()} least connected pairs: in the Connections list below`,
+    notDrawn: 'not drawn, select to show',
     /** Routes › Service map: the colour key of the squares. */
     serviceColors: 'Service colors',
     otherServices: 'other',

@@ -478,10 +478,10 @@ export function ArchitectureScene({ model: graphModel, selectedId, selectedEdgeI
         }
         return result;
     }, [bundles, nodesById]);
-    // Lines are neutral, so they never read as a role colour of the bricks. When the
-    // relationship buttons leave a single kind, the lines take that kind's hue.
-    const kindsShown = [...new Set(model.edges.map(edge => edge.type))];
-    const bundleColor = kindsShown.length === 1 ? edgeColor(kindsShown[0]!) : SCENE_PALETTE.bundle;
+    // Lines are neutral, so they never read as a role colour of the bricks, also when the
+    // relationship buttons leave a single kind: the calls hue is close to the product blue.
+    // The pressed button says which kind the lines are.
+    const bundleColor = SCENE_PALETTE.bundle;
     const candidateId = hoveredId ?? selectedId;
     const focusId = candidateId && nodesById.has(candidateId) ? candidateId : undefined;
     const candidateEdgeId = hoveredEdgeId ?? selectedEdgeId;

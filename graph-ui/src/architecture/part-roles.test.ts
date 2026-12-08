@@ -36,4 +36,18 @@ describe('part roles: similar parts share a colour', () => {
         const area = buildSemanticGraph(graph, { view: 'overview' }).nodes.find(node => node.id === 'area:web')!;
         expect(nodeRole(area, collectSourceMetrics(graph))).toBe('product');
     });
+    it('puts installer packaging under build & tooling, but keeps a Go pkg/ of product code', () => {
+        expect(partRole('pkg/npm', 'JavaScript')).toBe('tooling');
+        expect(partRole('pkg/pypi/src/cli.py', 'Python')).toBe('tooling');
+        expect(partRole('pkg/npm/test', 'JavaScript')).toBe('tests');
+        const module = (id: number, path: string): GraphNode => ({ id, label: 'Module', name: path, file_path: path, start_line: 1, end_line: 50, x: 0, y: 0, z: 0, size: 1, color: '' });
+        const areaRole = (paths: string[], area: string) => {
+            const graph: GraphData = { nodes: paths.map((path, index) => module(index + 1, path)), edges: [], total_nodes: paths.length };
+            return nodeRole(buildSemanticGraph(graph, { view: 'overview' }).nodes.find(node => node.id === `area:${area}`)!, collectSourceMetrics(graph));
+        };
+        // pkg/ of this repository: most files package the product for npm, PyPI and Homebrew.
+        expect(areaRole(['pkg/npm/bin.js', 'pkg/npm/install.js', 'pkg/pypi/src/cli.py', 'pkg/homebrew/Formula/cbm.rb', 'pkg/go/main.go'], 'pkg')).toBe('tooling');
+        // A Go project's pkg/: product code.
+        expect(areaRole(['pkg/server/server.go', 'pkg/store/store.go', 'pkg/api/api.go'], 'pkg')).toBe('product');
+    });
 });
