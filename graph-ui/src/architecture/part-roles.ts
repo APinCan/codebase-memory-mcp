@@ -22,9 +22,15 @@ export const PART_ROLES: Record<PartRole, { label: string; color: string }> = {
 /** Legend order: the group most of a repository falls into first. */
 export const ROLE_ORDER: PartRole[] = ['product', 'tests', 'tooling', 'other'];
 
-// Names say the most. "tests", "test_ui.c", "a.test.ts", "test-infrastructure" are tests;
+// Names say the most. "tests", "test_ui.py", "a.test.ts", "test-infrastructure" are tests;
 // "latest.c" or "testing.c" are not (the word must stand between separators).
 const TEST_PATH = /(^|[/._-])(tests?|specs?|__tests__|testdata|fixtures?|e2e)([/._-]|$)/i;
+// C and C++ have no test runner that collects files by a "test_" prefix, so there the prefix
+// names a feature as often as a test: src/mcp/test_impact.c is product code. A C file is a
+// test when a folder on its path says so (tests/test_ui.c) or its name ends with the word
+// (parser_test.c, net_unittest.cc), never by the prefix alone.
+const C_FAMILY_FILE = /\.(c|cc|cpp|cxx|h|hh|hpp|hxx|m|mm)$/i;
+const C_TEST_NAME = /[._-](tests?|specs?|unittests?)\.[^./]+$/i;
 const TOOLING_PATH = /(^|\/)(scripts?|tools?|\.github|\.gitlab|\.circleci|ci|deploy|docker|packaging)(\/|$)/i;
 const DOCS_PATH = /(^|\/)(docs?|documentation)(\/|$)/i;
 // A folder named after an installer or package registry packages the product for it:
@@ -41,7 +47,7 @@ const DATA_TYPES = new Set([...DOC_TYPES, 'JSON', 'YAML', 'TOML', 'XML', 'Unknow
  * @param mainLanguage  its most common file type by lines (from source-metrics), if known
  */
 export function partRole(path: string, mainLanguage?: string): PartRole {
-    if (TEST_PATH.test(path)) return 'tests';
+    if (isTestPath(path)) return 'tests';
     if (TOOLING_PATH.test(path) || INSTALLER_PATH.test(path)) return 'tooling';
     if (DOCS_PATH.test(path)) return 'other';
     if (!mainLanguage || mainLanguage === 'Unknown' || DOC_TYPES.has(mainLanguage)) return 'other';
@@ -49,12 +55,19 @@ export function partRole(path: string, mainLanguage?: string): PartRole {
     return 'product';
 }
 
+/** True when a folder or file path names tests (see TEST_PATH and the C rule above it). */
+function isTestPath(path: string): boolean {
+    if (!C_FAMILY_FILE.test(path)) return TEST_PATH.test(path);
+    const folder = path.slice(0, path.lastIndexOf('/') + 1); // "tests/" keeps its separator
+    return TEST_PATH.test(folder) || C_TEST_NAME.test(path);
+}
+
 /** The role of a folder or file brick on the map; other parts (symbols, routes) have none. */
 export function nodeRole(node: SemanticNode, catalog?: SourceCatalog): PartRole | undefined {
     const path = node.kind === 'area' ? node.areaPath : node.kind === 'file' ? node.filePath : undefined;
     if (!path) return undefined;
     // A folder whose name says nothing (pkg/) but whose files mostly package the product for installers.
-    if (node.kind === 'area' && catalog && !TEST_PATH.test(path) && mostlyInstallers(path, catalog)) return 'tooling';
+    if (node.kind === 'area' && catalog && !isTestPath(path) && mostlyInstallers(path, catalog)) return 'tooling';
     // Data and prose files (lock files, fixtures, docs) often outweigh the code beside them, so
     // the largest code type decides when there is one: graph-ui is TypeScript, not its JSON.
     const languages = (catalog && measureSourceNode(node, catalog)?.languages) || [];

@@ -14,6 +14,17 @@ describe('part roles: similar parts share a colour', () => {
         expect(partRole('src/foundation/latest.c', 'C')).toBe('product');
         expect(partRole('src/testing.c', 'C')).toBe('product');
     });
+    it('does not take a "test_" prefix alone as a test in C and C++', () => {
+        // The test-impact feature is product code, header included.
+        expect(partRole('src/mcp/test_impact.c', 'C')).toBe('product');
+        expect(partRole('src/mcp/test_impact_policy.h', 'C / C++')).toBe('product');
+        // A test folder or a trailing test word still marks a C test.
+        expect(partRole('tests/test_watcher.c', 'C')).toBe('tests');
+        expect(partRole('src/net/parser_test.c', 'C')).toBe('tests');
+        expect(partRole('src/net/socket_unittest.cc', 'C++')).toBe('tests');
+        // pytest collects test_*.py wherever it sits: there the prefix does mean a test.
+        expect(partRole('src/pkg/test_utils.py', 'Python')).toBe('tests');
+    });
     it('puts scripts, tools and CI under build & tooling', () => {
         expect(partRole('scripts', 'Python')).toBe('tooling');
         expect(partRole('tools', 'C')).toBe('tooling');
