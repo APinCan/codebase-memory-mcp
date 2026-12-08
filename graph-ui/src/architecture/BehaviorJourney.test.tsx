@@ -61,6 +61,22 @@ describe('behavior journeys', () => {
         expect(container.textContent).toContain('DIRECT CALLS · UNORDERED');
         expect(container.querySelector('[aria-label="Walk the call chain"]')).toBeNull();
     });
+    /* Round 2, item 6: len, print and str filled the first page of direct calls. Library calls are hidden unless asked for. */
+    it('hides calls to library functions until the checkbox shows them', async () => {
+        const len: SystemSymbol = { ...symbol(5), name: 'len', file_path: '<python-builtins>' };
+        const data = fixture();
+        data.paths = [{ entrypoint_id: 1, nodes: [symbol(1), symbol(2)], edges: [{ id: 30, source_id: 1, target_id: 2, type: 'CALLS' }] },
+            { entrypoint_id: 1, nodes: [symbol(1), len], edges: [{ id: 31, source_id: 1, target_id: 5, type: 'CALLS' }] }];
+        await render(data);
+        const drawn = () => [...container.querySelectorAll('[data-node]')].map(node => node.textContent);
+        const toggle = () => [...container.querySelectorAll('label')].find(label => label.textContent?.startsWith('Include library calls'))!;
+        expect(drawn()).toEqual(['operation1', 'operation2']);
+        expect(container.textContent).toContain('1 direct callees with returned evidence');
+        expect(toggle().textContent).toBe('Include library calls (1 hidden)');
+        await act(async () => toggle().querySelector('input')!.click());
+        expect(drawn()).toContain('len');
+        expect(toggle().textContent).toBe('Include library calls');
+    });
     it('walks a long path through readable windows while retaining access to every operation', async () => {
         await render(fixture(), { targetId: 9 });
         expect(container.querySelectorAll('[data-node]')).toHaveLength(5);

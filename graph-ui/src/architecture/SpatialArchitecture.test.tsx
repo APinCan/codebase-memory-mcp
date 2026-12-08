@@ -180,6 +180,23 @@ it('keeps the chosen entry identity across reindexing when numeric IDs are reuse
     expect(host.querySelector('[data-testid="scene"]')?.textContent).toBe('other');
 });
 
+/* Round 2, item 6: strcmp, called from everywhere, topped the hotspots. Library functions are hidden unless the checkbox asks. */
+it('hides library functions from the hotspots until the checkbox shows them', async () => {
+    const strcmp: GraphNode = { ...node, id: 3, name: 'strcmp', qualified_name: 'sample.libc.strcmp', file_path: 'src/libc.c' };
+    const input: GraphData = { nodes: [node, strcmp], edges: [], total_nodes: 2 };
+    const data = { ...overview, hotspots: [{ name: 'strcmp', qualifiedName: strcmp.qualified_name, filePath: 'src/libc.c', fanIn: 3000 },
+        { name: 'start', qualifiedName: node.qualified_name, fanIn: 10 }] };
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={input} overview={data} view="hotspots" filter="" active onNavigate={vi.fn()} onView={vi.fn()} />));
+    const scene = () => host.querySelector('[data-testid="scene"]')?.textContent;
+    const toggle = () => [...host.querySelectorAll('label')].find(label => label.textContent?.startsWith('Include library functions'))!;
+    expect(scene()).toContain('start');
+    expect(scene()).not.toContain('strcmp');
+    expect(toggle().textContent).toBe('Include library functions (1 hidden)');
+    await act(async () => toggle().querySelector('input')!.click());
+    expect(scene()).toContain('strcmp');
+    expect(toggle().textContent).toBe('Include library functions');
+});
+
 it('focuses an aggregated hotspot area and restores all areas on empty background', async () => {
     const other: GraphNode = { ...node, id: 2, name: 'save', qualified_name: 'sample.save', file_path: 'src/store/save.ts' };
     const input: GraphData = { nodes: [node, other], edges: [{ source: 1, target: 2, type: 'CALLS' }], total_nodes: 2 };

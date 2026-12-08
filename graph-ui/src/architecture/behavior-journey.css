@@ -13,6 +13,8 @@
 .behavior-requests .behavior-start select { flex: 1 1 240px; width: auto; }
 .behavior-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin: 12px 0; font-size: 11px; color: var(--atlas-dim); }
 .behavior-navigation > span:first-of-type { margin-left: 4px; }
+.behavior-library-toggle { display: flex; align-items: center; gap: 6px; margin-left: 10px; cursor: pointer; }
+.behavior-library-toggle input { accent-color: #94afa3; margin: 0; }
 .behavior-static-badge { margin-left: auto; border: 1px solid var(--journey-line); border-radius: 20px; padding: 4px 9px; font-size: 10px; }
 .behavior-stage { display: grid; grid-template-columns: minmax(0, 1fr) 310px; border: 1px solid var(--journey-line); border-radius: 12px; overflow: hidden; background: var(--arch-background); }
 .behavior-visual { min-width: 0; }

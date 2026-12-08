@@ -84,6 +84,10 @@ export const architectureText = {
     includeTestRoutes: (hidden: number) => hidden ? `Include test routes (${hidden.toLocaleString()} hidden)` : 'Include test routes',
     /** Until the route evidence arrives a count would be a guess that jumps later. */
     includeTestRoutesChecking: 'Include test routes (checking…)',
+    /** Hotspots and Behavior: standard library functions are hidden unless this is checked (round 2, item 6). */
+    includeLibraryFunctions: (hidden: number) => hidden ? `Include library functions (${hidden.toLocaleString()} hidden)` : 'Include library functions',
+    includeLibraryCalls: (hidden: number) => hidden ? `Include library calls (${hidden.toLocaleString()} hidden)` : 'Include library calls',
+    libraryFunctionsHint: 'Standard library functions such as strcmp or len. The project calls them from everywhere but does not change them.',
     showRoutes: (count: number) => `Show these ${count.toLocaleString()} routes →`,
     /** Routes › Service map: what the deployment inventory read found. */
     serviceMap: {

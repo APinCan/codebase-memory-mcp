@@ -77,8 +77,11 @@ export default function BehaviorJourney({ project, generation, data, entries, ta
     // A lifted journey is handed its position with every start, and Back hands the one it had; on its own it starts over.
     useOnIdentityChange(JSON.stringify([project, generation, entryId, targetId]), () => { setSelection(undefined); if (!lifted) changePlace(top); });
     useOnIdentityChange(filter, () => { setSelection(undefined); changePlace(top); });
-    const journey = useMemo(() => data ? behaviorJourney(data, { entryId, targetId, pathIndex, filter }) : undefined,
-        [data, entryId, targetId, pathIndex, filter]);
+    // Calls to library functions (len, print, strcmp) are hidden unless asked for, so the first page shows the project's own calls.
+    const [includeLibrary, setIncludeLibrary] = useState(false);
+    const journey = useMemo(() => data ? behaviorJourney(data, { entryId, targetId, pathIndex, filter, includeLibrary }) : undefined,
+        [data, entryId, targetId, pathIndex, filter, includeLibrary]);
+    const hiddenLibraryCalls = journey?.counts.hiddenLibraryCalls ?? 0;
     const path = journey?.path;
     const activeStep = Math.min(step, Math.max(0, (path?.nodes.length ?? 1) - 1));
     const scene = useMemo(() => journey ? journeyPage(journey.scene, path ? activeStep : branchPage, !path, pathWindow) : undefined, [journey, path, activeStep, branchPage, pathWindow]);
@@ -199,6 +202,9 @@ export default function BehaviorJourney({ project, generation, data, entries, ta
         <div className="behavior-navigation">{targetId !== undefined && <button onClick={() => request(entry, undefined, from)}>Immediate calls</button>}
             <span>{pending ? 'Updating this journey…' : path ? `${path.edges.length} call-chain hops · ${new Set(path.nodes.map(item => item.component_id)).size} components`
                 : text.directCallees(journey?.counts.directChoices ?? 0, journey?.counts.selfCalls ?? false)}</span>
+            {!pending && !path && (includeLibrary || hiddenLibraryCalls > 0) && <label className="behavior-library-toggle" title={text.libraryFunctionsHint}>
+                <input type="checkbox" checked={includeLibrary} onChange={event => { setIncludeLibrary(event.target.checked); setSelection(undefined); changePlace({ page: 0 }); }} />
+                {text.includeLibraryCalls(hiddenLibraryCalls)}</label>}
             <span className="behavior-static-badge" title="Graph relationships describe possible calls. They do not prove execution order, path feasibility or actual runtime values.">Static evidence</span>
         </div>
         {error && <p role="alert">{error} <button onClick={onRefresh}>Try again</button></p>}

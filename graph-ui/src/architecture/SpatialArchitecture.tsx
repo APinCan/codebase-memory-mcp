@@ -20,6 +20,7 @@ import { hotspotAreas } from './hotspot-areas';
 import { useViewPreferences } from '../settings/view-preferences';
 import { RefreshControl, useRefreshFeedback } from '../ui/refresh/refresh-feedback';
 import ArchitectureHeading from './ArchitectureHeading';
+import { isLibraryFunction } from '../core/library-functions';
 import './spatial-architecture.css';
 
 interface Props {
@@ -157,6 +158,9 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const [routeRevision, setRouteRevision] = useState(0);
     const [memberLimit, setMemberLimit] = useState(5);
     const [includeTestRoutes, setIncludeTestRoutes] = useState(false);
+    /* Library functions (strcmp, len) are hidden from the hotspots unless asked for: they are called from everywhere,
+       so they top the ranking without saying anything about the project. The overview's hotspot marks follow the same choice. */
+    const [includeLibrary, setIncludeLibrary] = useState(false);
     // A reindex clears the hotspot area; a view that mounts again keeps the place it is handed.
     useOnIdentityChange(`${project}:${generation ?? ''}`, () => { if (place.hotspotArea) changePlace({ hotspotArea: undefined }, true); });
     const routeBase = `${project}:${generation ?? ''}`;
@@ -187,7 +191,9 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
     const routesChecking = view === 'routes' && !routeSnapshot && !(routeReading?.key === routeKey && routeReading.error);
     const knownFiles = useMemo(() => [...new Set([...overview.files, ...[...(coverage?.records.values() ?? [])].filter(record => record.kind === 'file').map(record => record.path)])], [overview.files, coverage]);
     const catalog = useMemo(() => collectSourceMetrics(graph, knownFiles), [graph, knownFiles]);
-    const hotspotCatalog = useMemo(() => collectHotspots(overview.hotspots, graph), [overview.hotspots, graph]);
+    const libraryHotspots = useMemo(() => overview.hotspots.filter(finding => isLibraryFunction(finding.name, finding.filePath)).length, [overview.hotspots]);
+    const hotspotCatalog = useMemo(() => collectHotspots(includeLibrary ? overview.hotspots
+        : overview.hotspots.filter(finding => !isLibraryFunction(finding.name, finding.filePath)), graph), [overview.hotspots, graph, includeLibrary]);
     const visibleFiles = useMemo(() => fileVisibility === 'all' || !['overview', 'dependencies'].includes(view) ? undefined : new Set([...catalog.files.values()]
         .filter(file => fileVisibility === 'connected' ? file.connection === 'connected' : file.connection !== 'connected').map(file => file.path)), [catalog, fileVisibility, view]);
     const inventoryFiles = useMemo(() => [...catalog.files.values()].filter(file => !visibleFiles || visibleFiles.has(file.path))
@@ -307,6 +313,8 @@ export default function SpatialArchitecture({ project, projectLabel, generation,
             {view === 'entryPoints' && <><label>Start <select aria-label="Entry point" value={currentEntry?.id ?? ''} onChange={event => { const node = entries.find(node => node.id === Number(event.target.value)); setEntryChoice(node ? { node, generation } : undefined); setSelection(undefined); }}>
                 {!entries.length && <option value="">No indexed entry points</option>}{entries.map(node => <option key={node.id} value={node.id}>{node.name} · {node.file_path}</option>)}
             </select></label><label>Call depth <select aria-label="Call depth" value={depth} onChange={event => setDepth(Number(event.target.value))}>{[1, 2, 3, 4].map(value => <option key={value}>{value}</option>)}</select></label></>}
+            {view === 'hotspots' && libraryHotspots > 0 && <label className="spatial-gravity-toggle" title={text.libraryFunctionsHint}><input type="checkbox" checked={includeLibrary}
+                onChange={event => { setIncludeLibrary(event.target.checked); setSelection(undefined); }} />{text.includeLibraryFunctions(includeLibrary ? 0 : libraryHotspots)}</label>}
             {view === 'routes' && <label className="spatial-gravity-toggle"><input type="checkbox" checked={includeTestRoutes} onChange={event => { setIncludeTestRoutes(event.target.checked); setSelection(undefined); }} />{routesChecking ? text.includeTestRoutesChecking : text.includeTestRoutes(model.hiddenRoutes ?? 0)}</label>}
             {filePath && (view === 'overview' || view === 'dependencies') && <button onClick={() => onNavigate(filePath, 1)}>Read this file</button>}
             {(view === 'overview' || view === 'dependencies') && <div className="spatial-relations" role="group" aria-label="Relationship types">

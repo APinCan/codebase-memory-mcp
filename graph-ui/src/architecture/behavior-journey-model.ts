@@ -1,8 +1,11 @@
 import type { SystemSceneModel, SystemSceneNode } from './system-architecture-model';
 import type { SystemPath, SystemPathEdge, SystemProjection, SystemSymbol } from './system-architecture-source';
+import { isLibraryFunction } from '../core/library-functions';
 
 export interface BehaviorJourneyOptions {
     entryId?: number; targetId?: number; pathIndex?: number; filter?: string;
+    /** Show calls to standard library functions (len, print, strcmp) too; hidden by default (round 2, item 6). */
+    includeLibrary?: boolean;
 }
 export interface BehaviorJourneyChoice extends SystemSymbol { distance?: number; direct: boolean }
 export interface BehaviorJourney {
@@ -13,6 +16,8 @@ export interface BehaviorJourney {
         filteredPaths: number; omittedChoices: number; omittedNodes: number; omittedEdges: number;
         /** The start operation calls itself: named beside the callees, never counted as one of them. */
         selfCalls: boolean;
+        /** Direct calls to library functions left out because includeLibrary is off; 0 when they are shown. */
+        hiddenLibraryCalls: number;
     };
     limits: { maxChoices: number; maxNodes: number; maxEdges: number; hit: string[]; sampled: boolean };
 }
@@ -141,7 +146,7 @@ export function behaviorJourney(data: SystemProjection, options: BehaviorJourney
         paths: [], entry, mode: 'empty', choices: [],
         counts: { directChoices: 0, reachableTargets: scopedBehavior?.reachable_targets.length ?? 0,
             validPaths: 0, invalidPaths: scopedPaths.length - valid.length, filteredPaths: 0,
-            omittedChoices: 0, omittedNodes: 0, omittedEdges: 0, selfCalls: false },
+            omittedChoices: 0, omittedNodes: 0, omittedEdges: 0, selfCalls: false, hiddenLibraryCalls: 0 },
         limits: { maxChoices: MAX_CHOICES, maxNodes: MAX_NODES, maxEdges: MAX_EDGES,
             hit: [], sampled: !data.complete || data.status === 'limited' || scopedBehavior?.complete === false
                 || scopedBehavior?.corridor_complete === false || (options.targetId === undefined && (sampledWitnesses || data.overview?.complete === false)) },
@@ -194,23 +199,28 @@ export function behaviorJourney(data: SystemProjection, options: BehaviorJourney
         });
     }
     // The start is drawn once; calling itself is not one more callee.
-    const callees = [...new Set([...direct.values()].map(edge => edge.target_id))].filter(id => id !== entry.id).map(id => symbols.get(id)!)
+    const allCallees = [...new Set([...direct.values()].map(edge => edge.target_id))].filter(id => id !== entry.id).map(id => symbols.get(id)!)
         .sort((a, b) => compareText(a.file_path ?? '', b.file_path ?? '') || compareText(a.name, b.name) || a.id - b.id);
+    // Library functions (len, print) are left out unless asked for, so the first page shows the project's own calls.
+    // They are not counted as callees, as omitted nodes or as omitted edges: leaving them out is a choice, not a limit.
+    const library = (symbol: SystemSymbol) => !options.includeLibrary && isLibraryFunction(symbol.name, symbol.file_path);
+    const callees = allCallees.filter(symbol => !library(symbol));
+    result.counts.hiddenLibraryCalls = allCallees.length - callees.length;
     result.counts.directChoices = callees.length;
     result.counts.selfCalls = [...direct.values()].some(edge => edge.target_id === entry.id);
     const candidates = callees.filter(symbol => matches(entry) || matches(symbol));
     const shown = candidates.slice(0, MAX_CHOICES), shownIds = new Set(shown.map(symbol => symbol.id));
     if (candidates.length > shown.length) hit.add('direct-choices');
     result.choices = shown.map(symbol => ({ ...symbol, distance: 1, direct: true }));
-    const calleeIds = new Set(callees.map(symbol => symbol.id));
+    const calleeIds = new Set(allCallees.map(symbol => symbol.id));
     const catalog = new Map<number, BehaviorJourneyChoice>();
-    for (const target of scopedBehavior?.reachable_targets ?? []) if (matches(target) && target.id !== entry.id && !calleeIds.has(target.id)) {
+    for (const target of scopedBehavior?.reachable_targets ?? []) if (matches(target) && target.id !== entry.id && !calleeIds.has(target.id) && !library(target)) {
         catalog.set(target.id, { ...target, direct: false });
     }
     // Older projections expose sampled paths without a separate destination catalog.
     if (!scopedBehavior) for (const path of valid) for (let depth = 1; depth < path.nodes.length; depth++) {
         const target = path.nodes[depth];
-        if (target.id !== entry.id && !calleeIds.has(target.id) && matches(target) && !catalog.has(target.id))
+        if (target.id !== entry.id && !calleeIds.has(target.id) && matches(target) && !catalog.has(target.id) && !library(target))
             catalog.set(target.id, { ...target, distance: depth, direct: false });
     }
     result.choices.push(...[...catalog.values()].slice(0, MAX_NODES - result.choices.length));
@@ -230,7 +240,8 @@ export function behaviorJourney(data: SystemProjection, options: BehaviorJourney
         source: `journey-choice:${entry.id}`, target: `journey-choice:${edge.target_id}`, type: edge.type, count: 1,
         pathEdge: edge, depth: 1, handoff: symbols.get(edge.target_id)!.component_id !== entry.component_id }));
     result.counts.omittedNodes = candidates.filter(symbol => !shownIds.has(symbol.id)).length;
-    result.counts.omittedEdges = [...direct.values()].filter(edge => matches(entry) || matches(symbols.get(edge.target_id)!)).length - edges.length;
+    result.counts.omittedEdges = [...direct.values()].filter(edge => !library(symbols.get(edge.target_id)!)
+        && (matches(entry) || matches(symbols.get(edge.target_id)!))).length - edges.length;
     if (eligibleEdges.length > edges.length) hit.add('direct-edges');
     result.mode = 'choices';
     result.scene = { nodes, edges, lanes: laneLayout(data, nodes), omittedNodes: 0, omittedEdges: 0,

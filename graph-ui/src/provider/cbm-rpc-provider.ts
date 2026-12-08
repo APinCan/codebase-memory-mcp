@@ -79,6 +79,7 @@ import type {
     ThrowRef
 } from '../core/semantic-ir';
 
+import { isLibraryFunction } from '../core/library-functions';
 import { EngineError, EngineUnavailableError } from './engine-errors';
 import { RpcIntelligenceClient } from './rpc-client';
 import { isAmbiguousPath, toBoolean, toOptionalNumber } from './rpc-schemas';
@@ -986,6 +987,17 @@ export class CbmRpcProvider implements IntelligenceProvider {
         const result = await this.client.getArchitecture(project);
         const files = await this.indexedFilesOf(project, result);
         const sweep = await this.sweepCallables(project);
+        // The summary names its hotspots without their files, and the sweep
+        // reads only its first rows of each label. The hotspots it did not
+        // reach are read here by name, so each one has its file: without it,
+        // strcmp could not be told from the project's own functions, and the
+        // map could not hide it as a library function (round 2, item 6).
+        const unread = result.hotspots
+            .map(entry => entry.qualified_name ?? '')
+            .filter(name => name.length > 0 && !sweep.has(name));
+        for (const [name, reading] of await this.readCallables(project, unread)) {
+            sweep.set(name, reading);
+        }
         return {
             projectName: result.project,
             totalSymbols: result.total_nodes ?? 0,
@@ -1261,7 +1273,7 @@ export class CbmRpcProvider implements IntelligenceProvider {
                 fanIn: entry.fan_in
             });
         }
-        return rankHotspots([...candidates.values()]).slice(0, MAX_HOTSPOTS);
+        return withinProjectLimit(rankHotspots([...candidates.values()]), MAX_HOTSPOTS);
     }
 
     /**
@@ -1596,6 +1608,18 @@ export class CbmRpcProvider implements IntelligenceProvider {
         if (!project) {
             return [];
         }
+        const readings = await this.readCallables(project, wanted);
+        // Answered in the order asked, so a caller zipping the answer against
+        // its request does not have to sort first.
+        return wanted.map(name => readings.get(name)).filter((entry): entry is SymbolComplexity => entry !== undefined);
+    }
+
+    /**
+     * The readings of the callables named in `wanted` (qualified names), keyed
+     * by qualified name: the same columns as the hotspot sweep, asked of a set
+     * instead of a whole label. A name the index does not hold is left out.
+     */
+    protected async readCallables(project: string, wanted: string[]): Promise<Map<string, SymbolComplexity>> {
         const readings = new Map<string, SymbolComplexity>();
         for (let at = 0; at < wanted.length; at += COMPLEXITY_BATCH_LIMIT) {
             const batch = wanted.slice(at, at + COMPLEXITY_BATCH_LIMIT);
@@ -1633,9 +1657,7 @@ export class CbmRpcProvider implements IntelligenceProvider {
                 }
             }
         }
-        // Answered in the order asked, so a caller zipping the answer against
-        // its request does not have to sort first.
-        return wanted.map(name => readings.get(name)).filter((entry): entry is SymbolComplexity => entry !== undefined);
+        return readings;
     }
 
     /**
@@ -2130,6 +2152,25 @@ export function hotspotScore(hotspot: ArchitectureHotspot): number {
         + 2 * (hotspot.scanInLoop ? 1 : 0)
         + 8 * (hotspot.unguardedRecursion ? 1 : 0)
         + 0.25 * (hotspot.fanIn ?? 0);
+}
+
+/**
+ * The ranked list, cut after `limit` of the project's own symbols.
+ *
+ * Library functions (strcmp, len) do not take one of those places: the map
+ * hides them unless asked, and twenty hotspots should still be twenty of the
+ * project's own. The library ones ranked among them stay in their place, so
+ * the checkbox that shows them puts them where they rank.
+ */
+export function withinProjectLimit(ranked: ArchitectureHotspot[], limit: number): ArchitectureHotspot[] {
+    const kept: ArchitectureHotspot[] = [];
+    let own = 0;
+    for (const hotspot of ranked) {
+        if (own === limit) break;
+        kept.push(hotspot);
+        if (!isLibraryFunction(hotspot.name, hotspot.filePath)) own++;
+    }
+    return kept;
 }
 
 /**

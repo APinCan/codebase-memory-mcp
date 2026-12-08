@@ -198,4 +198,19 @@ describe('focused Behavior journeys', () => {
         expect(result.mode).toBe('empty'); expect(result.scene.nodes.length).toBeLessThanOrEqual(60);
         expect(result.limits.hit).toContain('corridor-node-search'); expect(result.limits.sampled).toBe(true);
     });
+
+    it('round 2, item 6: leaves calls to library functions out unless asked, without counting them as limits', () => {
+        // main calls len (a Python built-in), strcmp (a C library name in a C file) and two of the project's own functions.
+        const len = { ...symbol(2), name: 'len', file_path: '<python-builtins>' };
+        const strcmp = { ...symbol(3), name: 'strcmp', file_path: 'src/foundation/mem_override_libc.c' };
+        const data = projection({ behavior: behavior([symbol(1), len, strcmp, symbol(4), symbol(5)],
+            [edge(10, 1, 2), edge(11, 1, 3), edge(12, 1, 4), edge(13, 1, 5)]) });
+        const hidden = behaviorJourney(data);
+        expect(hidden.choices.map(choice => choice.id)).toEqual([4, 5]);
+        expect(hidden.counts).toMatchObject({ directChoices: 2, hiddenLibraryCalls: 2, omittedNodes: 0, omittedEdges: 0 });
+        expect(hidden.limits.sampled).toBe(false);
+        const shown = behaviorJourney(data, { includeLibrary: true });
+        expect(shown.choices.map(choice => choice.id).sort()).toEqual([2, 3, 4, 5]);
+        expect(shown.counts).toMatchObject({ directChoices: 4, hiddenLibraryCalls: 0 });
+    });
 });
