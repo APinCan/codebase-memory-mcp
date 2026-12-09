@@ -486,6 +486,71 @@ TEST(layout_honors_budget_above_default) {
     PASS();
 }
 
+/* When the project has more nodes than the budget, the galaxy keeps the most
+ * connected ones (not the alphabetically first), and every top folder keeps
+ * at least a few so no part of the repository disappears. */
+static int64_t add_layout_node(cbm_store_t *store, const char *name, const char *file) {
+    char qn[64];
+    snprintf(qn, sizeof(qn), "t::%s", name);
+    cbm_node_t n = {.project = "t",
+                    .label = "Function",
+                    .name = name,
+                    .qualified_name = qn,
+                    .file_path = file,
+                    .start_line = 1,
+                    .end_line = 2};
+    return cbm_store_upsert_node(store, &n);
+}
+
+TEST(layout_picks_most_connected_with_folder_floor) {
+    cbm_store_t *store = cbm_store_open_memory();
+    ASSERT_NOT_NULL(store);
+    cbm_store_upsert_project(store, "t", "/tmp/t");
+
+    /* src/: a hub that ten callers call, and ten lonely functions whose names
+     * would win an alphabetical pick. docs/: ten lonely nodes. 31 in total. */
+    int64_t hub = add_layout_node(store, "zz_hub", "src/hub.c");
+    for (int i = 0; i < 10; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "caller%d", i);
+        int64_t caller = add_layout_node(store, name, "src/callers.c");
+        cbm_edge_t e = {.project = "t", .source_id = caller, .target_id = hub, .type = "CALLS"};
+        cbm_store_insert_edge(store, &e);
+        snprintf(name, sizeof(name), "aaa_lonely%d", i);
+        add_layout_node(store, name, "src/lonely.c");
+        snprintf(name, sizeof(name), "doc%d", i);
+        add_layout_node(store, name, "docs/guide.md");
+    }
+
+    /* Budget 8, two top folders: each keeps max(1, 8/4/2) = 1 node first
+     * (src: the hub, docs: one doc), the other 6 go to the most connected
+     * (callers, one edge each). */
+    cbm_layout_result_t *r = cbm_layout_compute(store, "t", CBM_LAYOUT_OVERVIEW, NULL, 0, 8);
+    ASSERT_NOT_NULL(r);
+    ASSERT_EQ(r->node_count, 8);
+    ASSERT_EQ(r->total_nodes, 31);
+    ASSERT_STR_EQ(r->node_selection, "most_connected");
+    /* Most important first, so a client that cuts the list keeps the hub. */
+    ASSERT_STR_EQ(r->nodes[0].name, "zz_hub");
+    int hubs = 0, callers = 0, docs = 0, lonely = 0;
+    for (int i = 0; i < r->node_count; i++) {
+        const char *name = r->nodes[i].name;
+        hubs += strcmp(name, "zz_hub") == 0;
+        callers += strncmp(name, "caller", 6) == 0;
+        docs += strncmp(name, "doc", 3) == 0;
+        lonely += strncmp(name, "aaa_lonely", 10) == 0;
+    }
+    ASSERT_EQ(hubs, 1);
+    ASSERT_EQ(callers, 6);
+    ASSERT_EQ(docs, 1);
+    ASSERT_EQ(lonely, 0);
+    ASSERT_EQ(r->edge_count, 6); /* every kept caller still points at the hub */
+
+    cbm_layout_free(r);
+    cbm_store_close(store);
+    PASS();
+}
+
 TEST(layout_deterministic) {
     cbm_store_t *store = cbm_store_open_memory();
     ASSERT_NOT_NULL(store);
@@ -2346,6 +2411,111 @@ TEST(atlas_repository_map_counts_every_file_link) {
     PASS();
 }
 
+/* Count the nodes of a map answer whose name is `name`. */
+static int map_nodes_named(yyjson_val *root, const char *name) {
+    int found = 0;
+    yyjson_val *node;
+    yyjson_arr_iter iter = yyjson_arr_iter_with(yyjson_obj_get(root, "nodes"));
+    while ((node = yyjson_arr_iter_next(&iter)))
+        found += strcmp(yyjson_get_str(yyjson_obj_get(node, "name")), name) == 0;
+    return found;
+}
+
+/* An opened area or file loads everything the index holds under it, plus the
+ * symbols at the other end of its relations; not a sample of the repository. */
+TEST(atlas_repository_path_map_loads_everything_under_the_path) {
+    cbm_store_t *store = cbm_store_open_memory();
+    ASSERT_NOT_NULL(store);
+    cbm_store_upsert_project(store, "path-test", "/tmp/path-test");
+    static const struct {
+        const char *label, *name, *file;
+    } defs[] = {
+        {"Function", "a1", "src/ui/a.c"},     /* 0 inside */
+        {"Function", "a2", "src/ui/a.c"},     /* 1 inside */
+        {"Function", "b1", "src/ui/sub/b.c"}, /* 2 inside, one folder deeper */
+        {"Function", "outer", "src/store/s.c"}, /* 3 called from inside */
+        {"Function", "far", "tests/t.c"},     /* 4 linked to outer only */
+        {"Function", "uix", "src/uix/x.c"},   /* 5 same prefix, other folder */
+        {"Variable", "v", "src/ui/a.c"},      /* 6 not a map symbol */
+    };
+    int64_t ids[7];
+    for (size_t i = 0; i < 7; i++) {
+        cbm_node_t node;
+        memset(&node, 0, sizeof(node));
+        node.project = "path-test";
+        node.label = defs[i].label;
+        node.name = defs[i].name;
+        char qn[128];
+        snprintf(qn, sizeof(qn), "path-test::%s", defs[i].name);
+        node.qualified_name = qn;
+        node.file_path = defs[i].file;
+        node.start_line = 1;
+        node.end_line = 10;
+        ids[i] = cbm_store_upsert_node(store, &node);
+        ASSERT_GT(ids[i], 0);
+    }
+    static const struct {
+        int source, target;
+        const char *type;
+    } rels[] = {
+        {0, 1, "CALLS"},   /* inside -> inside */
+        {2, 3, "CALLS"},   /* inside -> outside: outer comes along */
+        {3, 4, "CALLS"},   /* outside -> outside: not sent */
+        {5, 0, "CALLS"},   /* the look-alike folder calls in: uix comes along */
+        {0, 6, "USAGE"},   /* the other end is not a map symbol: not sent */
+        {1, 0, "DEFINES"}, /* not a map relationship */
+    };
+    for (size_t i = 0; i < sizeof(rels) / sizeof(rels[0]); i++) {
+        cbm_edge_t edge;
+        memset(&edge, 0, sizeof(edge));
+        edge.project = "path-test";
+        edge.source_id = ids[rels[i].source];
+        edge.target_id = ids[rels[i].target];
+        edge.type = rels[i].type;
+        ASSERT_GT(cbm_store_insert_edge(store, &edge), 0);
+    }
+
+    char *json = cbm_atlas_repository_path_json(store, "path-test", "src/ui", 20000);
+    ASSERT_NOT_NULL(json);
+    yyjson_doc *doc = yyjson_read(json, strlen(json), 0);
+    ASSERT_NOT_NULL(doc);
+    yyjson_val *root = yyjson_doc_get_root(doc);
+    ASSERT_STR_EQ(yyjson_get_str(yyjson_obj_get(root, "path")), "src/ui");
+    ASSERT_EQ(yyjson_get_int(yyjson_obj_get(root, "total_nodes")), 3); /* a1, a2, b1 */
+    ASSERT_FALSE(yyjson_get_bool(yyjson_obj_get(root, "nodes_truncated")));
+    ASSERT_EQ((int)yyjson_arr_size(yyjson_obj_get(root, "nodes")), 5);
+    ASSERT_EQ(map_nodes_named(root, "outer"), 1);
+    ASSERT_EQ(map_nodes_named(root, "uix"), 1);
+    ASSERT_EQ(map_nodes_named(root, "far"), 0);
+    ASSERT_EQ(map_nodes_named(root, "v"), 0);
+    ASSERT_EQ((int)yyjson_arr_size(yyjson_obj_get(root, "edges")), 3);
+    ASSERT_NULL(yyjson_obj_get(root, "file_links")); /* the client keeps the sample's */
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+
+    /* One file: its own symbols, and what reaches it from elsewhere. */
+    json = cbm_atlas_repository_path_json(store, "path-test", "src/ui/a.c", 20000);
+    ASSERT_NOT_NULL(json);
+    doc = yyjson_read(json, strlen(json), 0);
+    root = yyjson_doc_get_root(doc);
+    ASSERT_EQ(yyjson_get_int(yyjson_obj_get(root, "total_nodes")), 2);
+    ASSERT_EQ((int)yyjson_arr_size(yyjson_obj_get(root, "nodes")), 3); /* a1, a2, uix */
+    ASSERT_EQ((int)yyjson_arr_size(yyjson_obj_get(root, "edges")), 2);
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+
+    /* Past the limit the answer says so. */
+    json = cbm_atlas_repository_path_json(store, "path-test", "src/ui", 1);
+    ASSERT_NOT_NULL(json);
+    doc = yyjson_read(json, strlen(json), 0);
+    root = yyjson_doc_get_root(doc);
+    ASSERT_TRUE(yyjson_get_bool(yyjson_obj_get(root, "nodes_truncated")));
+    yyjson_doc_free(doc);
+    cbm_free(CBM_MEM_CLASS_OTHER, json);
+    cbm_store_close(store);
+    PASS();
+}
+
 /* What the code reaches outside the repository has no file of its own, so the
  * map's nodes and file_links never hold it. external_links counts it per source
  * file and kind over the whole index, even when the sample keeps no node. */
@@ -2911,6 +3081,7 @@ SUITE(ui) {
     RUN_TEST(layout_respects_max_nodes);
     RUN_TEST(layout_clamps_render_cap_from_env);
     RUN_TEST(layout_honors_budget_above_default);
+    RUN_TEST(layout_picks_most_connected_with_folder_floor);
     RUN_TEST(layout_deterministic);
     RUN_TEST(layout_to_json);
     RUN_TEST(layout_null_inputs);
@@ -2948,4 +3119,5 @@ SUITE(ui) {
     RUN_TEST(atlas_repository_map_samples_every_folder);
     RUN_TEST(atlas_repository_map_counts_every_file_link);
     RUN_TEST(atlas_repository_map_counts_external_links);
+    RUN_TEST(atlas_repository_path_map_loads_everything_under_the_path);
 }

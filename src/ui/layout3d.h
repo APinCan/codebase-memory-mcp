@@ -49,6 +49,10 @@ typedef struct {
     cbm_layout_edge_t *edges;
     int edge_count;
     int total_nodes; /* total in project (may exceed returned) */
+    /* How the nodes were chosen when the project has more than fit, as a
+     * string literal (NOT freed): "most_connected" for the overview, NULL when
+     * the caller passed its own node set (a region). */
+    const char *node_selection;
 } cbm_layout_result_t;
 
 /* ── API ──────────────────────────────────────────────────────── */

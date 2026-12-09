@@ -39,10 +39,17 @@ const edges: GraphEdge[] = [
     { source: 1, target: 5, type: 'CALLS', line: 1 },
 ];
 
-/** /api/layout plus the two query_graph shapes the scope loader sends. */
-function graphFetch() {
+/**
+ * /api/layout plus the two query_graph shapes the scope loader sends.
+ * `inLayout` keeps only some nodes in the layout (as a node budget would); the
+ * query_graph answers still come from every node, like the whole index.
+ */
+function graphFetch(inLayout: (entry: GraphNode) => boolean = () => true) {
+    const layoutNodes = nodes.filter(inLayout);
+    const ids = new Set(layoutNodes.map(entry => entry.id));
+    const layoutEdges = edges.filter(edge => ids.has(edge.source) && ids.has(edge.target));
     return vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
-        if (String(url).includes('/api/layout')) return new Response(JSON.stringify({ nodes, edges, total_nodes: nodes.length }));
+        if (String(url).includes('/api/layout')) return new Response(JSON.stringify({ nodes: layoutNodes, edges: layoutEdges, total_nodes: nodes.length }));
         const request = JSON.parse(String(init?.body)) as { params: { name: string; arguments: { query: string } } };
         if (request.params.name === 'index_status') return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ indexed_at: 'generation-1' }) }] } }));
         const query = request.params.arguments.query;
@@ -271,4 +278,30 @@ it('shows the whole graph with its hidden edge kinds until the first scoped pict
     // ... and the trace filter beside it never offers the whole graph's kinds as the scope's.
     expect(placeholder.every(frame => frame.traceRows === 0)).toBe(true);
     expect(scene.frames.at(-1)).toMatchObject({ nodes: 4, types: ['CALLS'], traceRows: 1 });
+});
+
+it('loads a focused symbol the layout does not hold from the whole index, once', async () => {
+    // The layout keeps n1..n4; n5 exists only in the whole index (it imports from n4, n1 calls it).
+    const fetch = graphFetch(entry => entry.id !== 5);
+    const draw = (focus?: string) => root.render(<GalaxyPanel project="sample" visible workspaceExpanded onOpenNode={vi.fn()}
+        fetch={fetch} focusQualifiedName={focus} focusName={focus ? 'n5' : undefined} />);
+    await act(async () => draw());
+    await settle(() => expect(seam().nodes).toBe(4));
+
+    await act(async () => draw('sample.n5'));
+    // The relationships of n5 were asked for by name, and the picture became its neighbourhood.
+    const asked = fetch.mock.calls.map(([, init]) => String(init?.body ?? '')).filter(body => body.includes('sample.n5'));
+    expect(asked.length).toBeGreaterThan(0);
+    await settle(() => {
+        expect(seam().nodes).toBe(3);
+        expect(host.querySelector('.atlas-graph-scope-count')?.textContent).toBe('3 nodes · 2 edges');
+    });
+    // Once the scope is loaded nothing is missing any more, so no "not in the layout" note.
+    expect(host.querySelector('[data-testid="atlas-galaxy-note"]')?.textContent ?? '').not.toContain('not in the loaded layout');
+
+    // Leaving the scope is respected: the same focus does not reopen it.
+    await act(async () => button('All graph').click());
+    await settle(() => expect(seam().nodes).toBe(4));
+    await act(async () => draw('sample.n5'));
+    await settle(() => expect(seam().nodes).toBe(4));
 });

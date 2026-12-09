@@ -4,6 +4,7 @@
 #include <sqlite3.h>
 #include <yyjson/yyjson.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,6 +44,80 @@
     "ranked AS (SELECT id,folder,row_number() OVER (PARTITION BY folder "           \
     "ORDER BY file_turn,path,id) AS folder_turn FROM candidates) "                  \
     "SELECT id FROM ranked ORDER BY folder_turn,folder,id LIMIT ?2"
+
+/*
+ * An opened area or file (?3 = "src/ui" or "src/ui/server.c"): everything the
+ * index holds there, not the sample above.
+ *
+ *   inside      the symbols under the path (?3 itself, or anything from ?4 =
+ *               "src/ui/" up to ?5 = "src/ui0": '0' is the character after '/',
+ *               so that range is exactly the paths that start with "src/ui/");
+ *   neighbours  the symbols at the other end of a relation that touches one of
+ *               them, so the map can say where the connections go;
+ *   touching    those relations themselves.
+ *
+ * CROSS JOIN keeps SQLite walking from the few inside symbols to their edges
+ * through the edge indexes; left to itself it scanned every edge instead.
+ */
+#define MAP_PATH_CTES                                                                    \
+    "inside AS (SELECT id FROM nodes WHERE project=?1 AND label IN " MAP_LABELS          \
+    " AND (file_path=?3 OR (file_path>=?4 AND file_path<?5)) ORDER BY file_path,id "     \
+    "LIMIT ?2),"                                                                         \
+    "touching AS (SELECT e.id,e.target_id AS other FROM inside i CROSS JOIN edges e "    \
+    "ON e.source_id=i.id WHERE e.type IN " MAP_RELATIONS " UNION "                       \
+    "SELECT e.id,e.source_id FROM inside i CROSS JOIN edges e ON e.target_id=i.id "      \
+    "WHERE e.type IN " MAP_RELATIONS "),"                                                \
+    "selected AS (SELECT id FROM inside UNION SELECT n.id FROM touching t "              \
+    "CROSS JOIN nodes n ON n.id=t.other WHERE n.label IN " MAP_LABELS ")"
+
+/* The node and edge columns the map sends, for both the sample and a path. */
+#define MAP_NODE_COLUMNS                                                                 \
+    "SELECT id,label,name,qualified_name,file_path,start_line,end_line,"                 \
+    "substr(json_extract(properties,'$.docstring'),1,280),"                              \
+    "coalesce(json_extract(properties,'$.is_entry_point'),json_extract("                 \
+    "properties,'$.is_entry'),0),"                                                       \
+    "coalesce(json_extract(properties,'$.is_test'),0),"                                  \
+    "coalesce(json_extract(properties,'$.is_exported'),0) "
+#define MAP_EDGE_COLUMNS                                                                 \
+    "SELECT id,source_id,target_id,type,json_extract(properties,'$.line'),"              \
+    "CASE WHEN json_type(properties,'$.strategy')='text' THEN "                          \
+    "json_extract(properties,'$.strategy') END,"                                         \
+    "CASE WHEN json_type(properties,'$.confidence') IN ('integer','real') THEN "         \
+    "json_extract(properties,'$.confidence') END "
+/* At most this many edges per answer; one more is read to tell "exactly" from "more". */
+#define MAP_EDGE_LIMIT 100000
+
+/* Which statements build one answer: the repository sample, or one opened path.
+ * Parameters: ?1 project, ?2 node limit, and for a path ?3..?5 (MAP_PATH_CTES). */
+typedef struct {
+    const char *counts; /* indexed_at, nodes in scope, relations in scope, all nodes */
+    const char *nodes;
+    const char *edges;
+} map_query_t;
+
+static const map_query_t MAP_SAMPLE_QUERY = {
+    .counts = "SELECT indexed_at,(SELECT count(*) FROM nodes WHERE project=?1 AND label "
+              "IN " MAP_LABELS "),"
+              "(SELECT count(*) FROM edges WHERE project=?1 AND type IN " MAP_RELATIONS "),"
+              "(SELECT count(*) FROM nodes WHERE project=?1) FROM projects WHERE name=?1",
+    .nodes = MAP_NODE_COLUMNS "FROM nodes WHERE id IN (" MAP_SELECTED ") ORDER BY file_path,id",
+    .edges = "WITH selected AS (" MAP_SELECTED ") " MAP_EDGE_COLUMNS
+             "FROM edges WHERE project=?1 AND type IN " MAP_RELATIONS
+             " AND source_id IN selected AND target_id IN selected ORDER BY id LIMIT 100001",
+};
+
+static const map_query_t MAP_PATH_QUERY = {
+    /* For a path the node total counts what lies under it. Its relations are
+     * not counted ahead (0): only "more than MAP_EDGE_LIMIT" matters there. */
+    .counts = "SELECT indexed_at,(SELECT count(*) FROM nodes WHERE project=?1 AND label IN " MAP_LABELS
+              " AND (file_path=?3 OR (file_path>=?4 AND file_path<?5))),0,"
+              "(SELECT count(*) FROM nodes WHERE project=?1) FROM projects WHERE name=?1",
+    .nodes = "WITH " MAP_PATH_CTES " " MAP_NODE_COLUMNS
+             "FROM nodes WHERE id IN selected ORDER BY file_path,id",
+    .edges = "WITH " MAP_PATH_CTES " " MAP_EDGE_COLUMNS
+             "FROM edges WHERE id IN (SELECT id FROM touching) AND source_id IN selected "
+             "AND target_id IN selected ORDER BY id LIMIT 100001",
+};
 
 static void map_text(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, sqlite3_stmt *st,
                      int col) {
@@ -144,14 +219,32 @@ static bool map_add_external_links(sqlite3 *db, yyjson_mut_doc *doc, yyjson_mut_
         "external_links", "external_links_complete", MAP_EXTERNAL_LINK_LIMIT);
 }
 
-char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
-    return cbm_atlas_repository_json_limited(store, project, MAP_NODE_LIMIT);
+
+/* Binds ?1..?5 of a map_query_t statement. For a path, ?3 is the path itself,
+ * ?4 the path with "/" and ?5 the path with "0" (see MAP_PATH_CTES). */
+static void map_bind(sqlite3_stmt *st, const char *project, int max_nodes, const char *path) {
+    sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, max_nodes);
+    if (!path)
+        return;
+    char below[1024], after[1024];
+    snprintf(below, sizeof(below), "%s/", path);
+    snprintf(after, sizeof(after), "%s0", path);
+    sqlite3_bind_text(st, 3, path, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, below, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, after, -1, SQLITE_TRANSIENT);
 }
 
-char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project, int max_nodes) {
+/*
+ * One map answer: the repository sample (path NULL) or everything under one
+ * opened path. The path answer leaves out the whole-index count tables
+ * (file_links, external_links): the client keeps those from the sample answer.
+ */
+static char *map_json(cbm_store_t *store, const char *project, int max_nodes, const char *path) {
     sqlite3 *db = cbm_store_get_db(store);
     if (!db || !project || max_nodes < 1)
         return NULL;
+    const map_query_t *query = path ? &MAP_PATH_QUERY : &MAP_SAMPLE_QUERY;
     /* Counts, edges, source locations and generation describe one WAL snapshot. */
     if (sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) != SQLITE_OK)
         return NULL;
@@ -164,20 +257,16 @@ char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project,
     yyjson_mut_val *nodes = yyjson_mut_arr(doc), *edges = yyjson_mut_arr(doc);
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_strcpy(doc, root, "project", project);
+    if (path)
+        yyjson_mut_obj_add_strcpy(doc, root, "path", path);
     yyjson_mut_obj_add_val(doc, root, "nodes", nodes);
     yyjson_mut_obj_add_val(doc, root, "edges", edges);
     yyjson_mut_obj_add_str(doc, root, "node_scope",
                            "files, modules, callables, types and routes; variables omitted");
     sqlite3_stmt *st = NULL;
-    if (sqlite3_prepare_v2(
-            db,
-            "SELECT indexed_at,(SELECT count(*) FROM nodes WHERE project=?1 AND label "
-            "IN " MAP_LABELS "),"
-            "(SELECT count(*) FROM edges WHERE project=?1 AND type IN " MAP_RELATIONS "),"
-            "(SELECT count(*) FROM nodes WHERE project=?1) FROM projects WHERE name=?1",
-            -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, query->counts, -1, &st, NULL) != SQLITE_OK)
         goto fail;
-    sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
+    map_bind(st, project, max_nodes, path);
     if (sqlite3_step(st) != SQLITE_ROW)
         goto fail;
     map_text(doc, root, "indexed_at", st, 0);
@@ -190,18 +279,9 @@ char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project,
     char generation[128] = {0};
     cbm_store_generation(store, generation, sizeof(generation));
     yyjson_mut_obj_add_strcpy(doc, root, "generation", generation);
-    if (sqlite3_prepare_v2(db,
-                           "SELECT id,label,name,qualified_name,file_path,start_line,end_line,"
-                           "substr(json_extract(properties,'$.docstring'),1,280),"
-                           "coalesce(json_extract(properties,'$.is_entry_point'),json_extract("
-                           "properties,'$.is_entry'),0),"
-                           "coalesce(json_extract(properties,'$.is_test'),0),"
-                           "coalesce(json_extract(properties,'$.is_exported'),0) "
-                           "FROM nodes WHERE id IN (" MAP_SELECTED ") ORDER BY file_path,id",
-                           -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, query->nodes, -1, &st, NULL) != SQLITE_OK)
         goto fail;
-    sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
-    sqlite3_bind_int(st, 2, max_nodes);
+    map_bind(st, project, max_nodes, path);
     int rc;
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
         yyjson_mut_val *node = yyjson_mut_obj(doc);
@@ -225,24 +305,12 @@ char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project,
         goto fail;
     sqlite3_finalize(st);
     st = NULL;
-    if (sqlite3_prepare_v2(
-            db,
-            "WITH selected AS (" MAP_SELECTED ") "
-            "SELECT id,source_id,target_id,type,json_extract(properties,'$.line'),"
-            "CASE WHEN json_type(properties,'$.strategy')='text' THEN "
-            "json_extract(properties,'$.strategy') END,"
-            "CASE WHEN json_type(properties,'$.confidence') IN ('integer','real') THEN "
-            "json_extract(properties,'$.confidence') END FROM edges "
-            "WHERE project=?1 AND type IN " MAP_RELATIONS
-            " AND source_id IN selected AND target_id IN selected "
-            "ORDER BY id LIMIT 100001",
-            -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, query->edges, -1, &st, NULL) != SQLITE_OK)
         goto fail;
-    sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
-    sqlite3_bind_int(st, 2, max_nodes);
+    map_bind(st, project, max_nodes, path);
     int count = 0;
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
-        if (++count > 100000)
+        if (++count > MAP_EDGE_LIMIT)
             break;
         yyjson_mut_val *edge = yyjson_mut_obj(doc);
         yyjson_mut_obj_add_int(doc, edge, "id", sqlite3_column_int64(st, 0));
@@ -256,18 +324,21 @@ char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project,
             yyjson_mut_obj_add_real(doc, edge, "confidence", sqlite3_column_double(st, 6));
         yyjson_mut_arr_add_val(edges, edge);
     }
-    if (rc != SQLITE_DONE && count <= 100000)
+    if (rc != SQLITE_DONE && count <= MAP_EDGE_LIMIT)
         goto fail;
     sqlite3_finalize(st);
     st = NULL;
     yyjson_mut_obj_add_bool(doc, root, "nodes_truncated", total_nodes > max_nodes);
     yyjson_mut_obj_add_bool(doc, root, "edges_truncated",
-                            count > 100000 || total_edges > (int64_t)yyjson_mut_arr_size(edges));
+                            count > MAP_EDGE_LIMIT ||
+                                total_edges > (int64_t)yyjson_mut_arr_size(edges));
     yyjson_mut_obj_add_str(
         doc, root, "edge_scope",
-        "recorded relation types between retained semantic nodes; other endpoints omitted");
-    if (!map_add_file_links(db, doc, root, project) ||
-        !map_add_external_links(db, doc, root, project))
+        path ? "recorded relation types touching a symbol under the path, with the symbol at "
+               "the other end"
+             : "recorded relation types between retained semantic nodes; other endpoints omitted");
+    if (!path && (!map_add_file_links(db, doc, root, project) ||
+                  !map_add_external_links(db, doc, root, project)))
         goto fail;
     if (sqlite3_exec(db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
         goto fail;
@@ -279,4 +350,20 @@ fail:
     sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
     yyjson_mut_doc_free(doc);
     return NULL;
+}
+
+char *cbm_atlas_repository_json(cbm_store_t *store, const char *project) {
+    return map_json(store, project, MAP_NODE_LIMIT, NULL);
+}
+
+char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project, int max_nodes) {
+    return map_json(store, project, max_nodes, NULL);
+}
+
+char *cbm_atlas_repository_path_json(cbm_store_t *store, const char *project, const char *path,
+                                     int max_nodes) {
+    /* An empty path or "." is the whole repository: the sample answers that. */
+    if (!path || !path[0] || strcmp(path, ".") == 0)
+        return map_json(store, project, max_nodes, NULL);
+    return map_json(store, project, max_nodes, path);
 }

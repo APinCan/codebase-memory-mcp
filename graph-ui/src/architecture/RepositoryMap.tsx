@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
 import { graphNodeName } from '../galaxy/node-names';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import { areaConnections, areaOf, repositoryMap, type MapEvidence } from './repository-map';
 import { entryCandidates, entryRole, entryRoutes, sourceCandidates, type SourceReader, type SourceQuote } from './repository-guide';
 import { useRepositoryGuide } from './useRepositoryGuide';
+import { showSelectionPanel, type SelectionPanel } from './repository-source';
 
 export interface RepositoryMapProps {
     graph?: GraphData;
@@ -13,7 +14,7 @@ export interface RepositoryMapProps {
     onNavigate: (path: string, line?: number, name?: string) => void;
     onSelect?: (node: GraphNode) => void;
     selection?: GraphNode;
-    selectionPanel?: ReactNode;
+    selectionPanel?: SelectionPanel;
     graphNote?: string;
     readSource?: SourceReader;
 }
@@ -103,7 +104,7 @@ export default function RepositoryMapView({ graph, overview, filter, onNavigate,
             {selection && <section className="repo-map-selection" ref={selectionRef}><div className="repo-map-selection-heading"><div><span className="repo-map-eyebrow">Selected symbol · {areaOf(selection.file_path ?? '')}</span><h2>{selection.name}</h2></div>
                 <button className="atlas-arch-action" onClick={() => onNavigate(selection.file_path!, selection.start_line, selection.name)}>Open source · {selection.file_path}:{selection.start_line ?? '?'}</button></div>
                 {selection.documentation && <details><summary>Indexed documentation</summary><p>{selection.documentation}</p></details>}
-                {selectionPanel}
+                {showSelectionPanel(selectionPanel, graph)}
             </section>}
             {!area ? <>
                 <div className="repo-map-onboarding">

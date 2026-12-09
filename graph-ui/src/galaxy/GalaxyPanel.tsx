@@ -160,6 +160,7 @@ import {
     GALAXY_NO_FOCUS_NOTE,
     LAYOUT_NODE_BUDGET,
     layoutSummary,
+    loadingMissingNodeNote,
     missingNodeNote,
     neighbourIds,
     nodesByQualifiedName,
@@ -1696,6 +1697,34 @@ export default function GalaxyPanel(props: GalaxyPanelProps): JSX.Element {
         if (focusQualifiedName || stepQualifiedName || props.focusFilePath) setBackgroundCleared(false);
     }, [focusQualifiedName, stepQualifiedName, props.focusFilePath, props.focusSourceRange?.startLine, props.focusSourceRange?.endLine]);
 
+    /*
+     * A focused symbol that the loaded layout does not hold (the layout keeps the most
+     * connected nodes, not all of them; the selection may come from the Architecture map or
+     * the chat). Instead of only saying it is missing, its relationships are loaded from the
+     * whole index, as if it had been picked in the search box. Once per symbol: leaving that
+     * scope (All graph, Escape) is respected until another symbol is focused.
+     */
+    const layoutIndex = useMemo(() => layout ? nodesByQualifiedName(layout.nodes) : undefined, [layout]);
+    const loadedMissing = useRef('');
+    const focusMissing = mode === 'galaxy' && layoutIndex !== undefined && Boolean(focusQualifiedName)
+        && !props.focusFilePath && !layoutIndex.has(focusQualifiedName!);
+    useEffect(() => {
+        // Only a scope opened here is changed; one the reader chose stays.
+        const ownScope = scope.scope?.kind === 'symbol' && scope.scope.qualifiedName === loadedMissing.current;
+        if (scope.scope && !ownScope) return;
+        if (ownScope && loadedMissing.current === focusQualifiedName) return;
+        if (focusMissing && !backgroundCleared && loadedMissing.current !== focusQualifiedName) {
+            loadedMissing.current = focusQualifiedName!;
+            scope.select({ kind: 'symbol', qualifiedName: focusQualifiedName!, name: focusName ?? focusQualifiedName! });
+        } else if (ownScope) {
+            // The focus moved to a symbol the layout holds, or went away: back to the galaxy.
+            loadedMissing.current = '';
+            scope.reset();
+        }
+        // scope.select and scope.reset are new functions every render; the symbol decides.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [focusMissing, backgroundCleared, scope.scope, focusQualifiedName]);
+
     // Hin-Richtung in der Galaxie: das Twin-Subjekt zieht die Kamera nach.
     useEffect(() => {
         if (backgroundCleared || mode !== 'galaxy' || data === undefined) {
@@ -1720,7 +1749,8 @@ export default function GalaxyPanel(props: GalaxyPanelProps): JSX.Element {
         if (!focusQualifiedName) return;
         if (node === undefined) {
             setHighlighted(null);
-            setNote(missingNodeNote(focusName ?? focusQualifiedName));
+            const loading = scope.scope?.kind === 'symbol' && scope.scope.qualifiedName === focusQualifiedName && !scope.error;
+            setNote(loading ? loadingMissingNodeNote(focusName ?? focusQualifiedName) : missingNodeNote(focusName ?? focusQualifiedName));
             return;
         }
         const ids = neighbourIds(node.id, data.edges);
@@ -1730,7 +1760,7 @@ export default function GalaxyPanel(props: GalaxyPanelProps): JSX.Element {
         // `focusName` steht bewusst nicht in der Liste: er begleitet den
         // qualifizierten Namen und darf keine zweite Kamerafahrt ausloesen.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [backgroundCleared, mode, data, index, focusQualifiedName, flyTo, props.focusFilePath, props.focusSourceRange, aspect, visible, props.workspaceExpanded, scope.scope]);
+    }, [backgroundCleared, mode, data, index, focusQualifiedName, flyTo, props.focusFilePath, props.focusSourceRange, aspect, visible, props.workspaceExpanded, scope.scope, scope.error]);
 
     /*
      * FOLLOW: die Kamera geht dorthin, wo sich zuletzt etwas bewegt hat.

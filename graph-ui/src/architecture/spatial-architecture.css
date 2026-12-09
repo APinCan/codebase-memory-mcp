@@ -131,6 +131,10 @@
 
 /* Inspector: "Depends on" / "Used by" lists. Each row has a thin bar whose length shows how busy the connection is. */
 .spatial-links { margin:14px 0 6px; }
+/* The filter's matches in the whole index, at the top of the inspector (index-search.ts). */
+.spatial-index-search { margin:0 0 14px; padding:0 0 10px; border-bottom:1px solid rgba(255,255,255,.12); }
+.spatial-index-search h4 { margin:0 0 4px; }
+.spatial-index-search > p { margin:0 0 6px; font-size:12px; opacity:.8; }
 .spatial-inspector .spatial-links h4 { margin:0 0 6px; }
 .spatial-architecture .spatial-links button { position:relative; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:2px 8px; width:100%; margin:3px 0; text-align:left; overflow:hidden; }
 .spatial-link-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

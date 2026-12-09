@@ -15,6 +15,11 @@
  *
  * One box per area (areaOf: "tests", "src/store"), busiest first, and one line from each box
  * to the hotspot with the number of calls. The box and its line list the files behind them.
+ *
+ * The same reading serves any symbol selected on the map (a function in an opened file, too):
+ * whatever part of the index the map loaded, the selected symbol's relationships are counted
+ * over the whole index. The same two queries also count its other relationships (imports,
+ * usage, inheritance, data flow); those are listed in the panel (OTHER_RELATION_TEXT), not drawn.
  */
 import { RpcIntelligenceClient, type RpcClientOptions } from '../provider/rpc-client';
 import { escapeLiteral } from '../provider/cypher';
@@ -23,9 +28,25 @@ import type { SemanticEdge, SemanticGraph, SemanticNode, SemanticPlatform } from
 
 /** The calls between one file and the hotspot. */
 export interface CallFile { file: string; count: number }
-/** The files that call the hotspot and the files it calls, each with its number of calls. */
-export interface HotspotCalls { callers: CallFile[]; callees: CallFile[] }
 export type CallSide = 'callers' | 'callees';
+/** One kind of relationship other than calls, in one direction, counted per file of the other end. */
+export interface RelationFiles { side: CallSide; kind: string; files: CallFile[] }
+/**
+ * The files that call the symbol and the files it calls, each with its number of calls,
+ * and its other relationships (absent when the reader did not ask for them).
+ */
+export interface HotspotCalls { callers: CallFile[]; callees: CallFile[]; other?: RelationFiles[] }
+
+/** The map's relationship kinds besides calls, in the order the panel lists them. */
+export const OTHER_RELATIONS = ['IMPORTS', 'USAGE', 'INHERITS', 'IMPLEMENTS', 'DATA_FLOWS'] as const;
+/** How the panel names a kind: from the other file's side (callers) and from the symbol's side (callees). */
+export const OTHER_RELATION_TEXT: Record<string, Record<CallSide, string>> = {
+    IMPORTS: { callers: 'Imported by', callees: 'Imports' },
+    USAGE: { callers: 'Used by', callees: 'Uses' },
+    INHERITS: { callers: 'Inherited by', callees: 'Inherits from' },
+    IMPLEMENTS: { callers: 'Implemented by', callees: 'Implements' },
+    DATA_FLOWS: { callers: 'Data flows in from', callees: 'Data flows out to' },
+};
 
 /** What a caller or callee box, and its line, stand for. */
 export interface CallArea {
@@ -50,8 +71,8 @@ const COLUMN_GAP = 22;
 const BOX_SPACING = 30;
 
 const SIDE_TEXT: Record<CallSide, { lane: string; kindLabel: string; detail: (calls: string, files: string) => string }> = {
-    callers: { lane: 'Called from', kindLabel: 'Code that calls the hotspot', detail: (calls, files) => `${calls} to the selected hotspot from ${files}` },
-    callees: { lane: 'Calls into', kindLabel: 'Code the hotspot calls', detail: (calls, files) => `${calls} from the selected hotspot into ${files}` },
+    callers: { lane: 'Called from', kindLabel: 'Code that calls the selected symbol', detail: (calls, files) => `${calls} to the selected symbol from ${files}` },
+    callees: { lane: 'Calls into', kindLabel: 'Code the selected symbol calls', detail: (calls, files) => `${calls} from the selected symbol into ${files}` },
 };
 
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
@@ -59,33 +80,61 @@ const total = (files: readonly CallFile[]) => files.reduce((sum, file) => sum + 
 const busiestFirst = (a: CallFile, b: CallFile) => b.count - a.count || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
 
 /**
- * One query per direction, counted per file of the other end:
- *   MATCH (s)-[r:CALLS]->(t) WHERE t.qualified_name = "…" AND t.file_path = "…" RETURN s.file_path AS file, count(s) AS calls
+ * One query per direction, counted per file of the other end and per kind of relationship:
+ *   MATCH (s)-[r:CALLS|IMPORTS|…]->(t) WHERE t.qualified_name = "…" AND t.file_path = "…"
+ *   RETURN s.file_path AS file, type(r) AS kind, count(s) AS calls
  * The file path pins the definition: a header macro can share the qualified name of its function.
+ * The answer stays small however big the neighbourhood is: one row per file and kind.
  */
 export function hotspotCallQuery(side: CallSide, qualifiedName: string, filePath?: string): string {
     const [self, other] = side === 'callers' ? ['t', 's'] : ['s', 't'];
     const where = [`${self}.qualified_name = "${escapeLiteral(qualifiedName)}"`,
         ...(filePath ? [`${self}.file_path = "${escapeLiteral(filePath)}"`] : [])].join(' AND ');
-    return `MATCH (s)-[r:CALLS]->(t) WHERE ${where} RETURN ${other}.file_path AS file, count(${other}) AS calls`;
+    const kinds = ['CALLS', ...OTHER_RELATIONS].join('|');
+    return `MATCH (s)-[r:${kinds}]->(t) WHERE ${where} RETURN ${other}.file_path AS file, type(r) AS kind, count(${other}) AS calls`;
 }
 
-/** Rows "file, calls" as CallFiles; a row without a file (a call the index could not place) is left out. */
-export function readCallRows(rows: readonly Record<string, string>[]): CallFile[] {
+/** Rows "file, kind, calls" of one kind as CallFiles; a row without a file (a call the index could not place) is left out. */
+function readKindRows(rows: readonly Record<string, string>[], kind: string): CallFile[] {
     return rows.flatMap(row => {
         const count = Number(row.calls);
-        return row.file && Number.isSafeInteger(count) && count > 0 ? [{ file: row.file, count }] : [];
+        // A row without a kind comes from an answer that counted calls only.
+        const rowKind = row.kind || 'CALLS';
+        return rowKind === kind && row.file && Number.isSafeInteger(count) && count > 0 ? [{ file: row.file, count }] : [];
     }).sort(busiestFirst);
 }
 
-/** Reads the calls of one hotspot from the whole index. */
+/** The calls among the rows, busiest file first. */
+export const readCallRows = (rows: readonly Record<string, string>[]): CallFile[] => readKindRows(rows, 'CALLS');
+
+/** The other kinds among the rows of one side, in OTHER_RELATIONS order; kinds without a file are left out. */
+export function readOtherRows(side: CallSide, rows: readonly Record<string, string>[]): RelationFiles[] {
+    return OTHER_RELATIONS.flatMap(kind => {
+        const files = readKindRows(rows, kind);
+        return files.length ? [{ side, kind, files }] : [];
+    });
+}
+
+/** Reads the calls and other relationships of one symbol from the whole index. */
 export async function loadHotspotCalls(project: string, symbol: { qualified_name?: string; file_path?: string },
     options: RpcClientOptions & { client?: Pick<RpcIntelligenceClient, 'queryRows'> } = {}): Promise<HotspotCalls> {
-    if (!symbol.qualified_name) return { callers: [], callees: [] };
+    if (!symbol.qualified_name) return { callers: [], callees: [], other: [] };
     const client = options.client ?? new RpcIntelligenceClient(options);
-    const [callers, callees] = await Promise.all((['callers', 'callees'] as const).map(async side =>
-        readCallRows(await client.queryRows(project, hotspotCallQuery(side, symbol.qualified_name!, symbol.file_path)))));
-    return { callers, callees };
+    const [incoming, outgoing] = await Promise.all((['callers', 'callees'] as const).map(side =>
+        client.queryRows(project, hotspotCallQuery(side, symbol.qualified_name!, symbol.file_path))));
+    return { callers: readCallRows(incoming), callees: readCallRows(outgoing),
+        other: [...readOtherRows('callers', incoming), ...readOtherRows('callees', outgoing)] };
+}
+
+/** One sentence with the whole-index counts of a selected symbol, so a symbol with none says so. */
+export function relationsText(relations: HotspotCalls): string {
+    const sum = (files: readonly { count: number }[]) => files.reduce((total, file) => total + file.count, 0);
+    const calledFrom = sum(relations.callers), callsInto = sum(relations.callees);
+    const other = (relations.other ?? []).reduce((total, group) => total + sum(group.files), 0);
+    if (!calledFrom && !callsInto && !other) return 'No calls, imports, usage or inheritance in the whole index.';
+    return `Whole index: called ${calledFrom.toLocaleString()} ${calledFrom === 1 ? 'time' : 'times'} from ${relations.callers.length.toLocaleString()} ${relations.callers.length === 1 ? 'file' : 'files'}, `
+        + `calls into ${relations.callees.length.toLocaleString()} ${relations.callees.length === 1 ? 'file' : 'files'}`
+        + (other ? `, ${other.toLocaleString()} other ${other === 1 ? 'relationship' : 'relationships'}.` : '.');
 }
 
 /** The files of one side grouped by area, busiest area first; past MAX_AREAS they share one box. */

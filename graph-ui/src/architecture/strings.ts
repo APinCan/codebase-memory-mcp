@@ -95,6 +95,23 @@ export const architectureText = {
     drawnConnections: (drawn: number) => `${drawn.toLocaleString()} busiest drawn`,
     undrawnConnections: (undrawn: number) => `${undrawn.toLocaleString()} least connected pairs: in the Connections list below`,
     notDrawn: 'not drawn, select to show',
+    /**
+     * Overview bottom bar: how much of an opened area or file is loaded. The repository map is a
+     * sample; opening a path loads everything the index holds there (useOpenedPath).
+     */
+    /** Inspector, while the map filter is typed: the same words searched in the whole index (index-search.ts). */
+    findSymbol: 'Find a symbol in the whole index',
+    findSymbolPlaceholder: 'Find a function or type…',
+    indexSearchTitle: (query: string) => `“${query}” in the whole index`,
+    indexSearchHint: 'The map holds part of the index. These symbols match anywhere in it; pick one to open its file and select it.',
+    indexSearchWorking: 'Searching the whole index…',
+    indexSearchEmpty: 'No function, method or type with these words in the index.',
+    indexSearchFailed: (error: string) => `The index search is unavailable: ${error}`,
+    indexSearchMore: 'More matches',
+    pathLoading: (path: string) => `loading everything under ${path} from the index…`,
+    pathComplete: (path: string, symbols: number) => `all ${symbols.toLocaleString()} indexed symbols under ${path} loaded`,
+    pathPartial: (path: string, symbols: number) => `${path} holds ${symbols.toLocaleString()} indexed symbols, more than one map loads; some are missing`,
+    pathFailed: (path: string, error: string) => `${path} could not be loaded from the index (${error}); the sample is shown`,
     /** Routes › Service map: the colour key of the squares. */
     serviceColors: 'Service colors',
     otherServices: 'other',

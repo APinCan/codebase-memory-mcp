@@ -5,6 +5,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import SpatialArchitecture from './SpatialArchitecture';
 import { loadRouteGraph } from './route-graph-source';
 import { loadHotspotCalls } from './hotspot-calls';
+import { useIndexSearch } from './index-search';
 import type { ArchitectureSceneProps } from './ArchitectureScene';
 import type { GraphData, GraphNode } from '../galaxy/types';
 import type { ArchitectureOverviewDto } from '../core/intelligence-provider';
@@ -14,6 +15,9 @@ vi.mock('./route-graph-source', () => ({ loadRouteGraph: vi.fn(async () => ({ re
 // The calls of a selected hotspot come from the server; the drawing of them is the real code.
 vi.mock('./hotspot-calls', async importOriginal => ({ ...await importOriginal<typeof import('./hotspot-calls')>(),
     loadHotspotCalls: vi.fn(async () => ({ callers: [], callees: [] })) }));
+// The filter's search of the whole index is a server call; its hits are given here.
+vi.mock('./index-search', async importOriginal => ({ ...await importOriginal<typeof import('./index-search')>(),
+    useIndexSearch: vi.fn(() => ({ hits: [], more: false, loading: false })) }));
 
 const node: GraphNode = { id: 1, label: 'Function', name: 'start', qualified_name: 'sample.start', file_path: 'src/api/main.ts', start_line: 12, end_line: 30, status: 'entry', x: 0, y: 0, z: 0, size: 1, color: '' };
 const graph: GraphData = { nodes: [node], edges: [], total_nodes: 1 };
@@ -271,8 +275,8 @@ it('draws the callers and callees of a selected hotspot from the whole index, an
     expect(scene().querySelector('[data-node="callees:src/store"]')?.textContent).toBe('src/store');
     // A caller box says what it stands for and lists its files; a file opens its source.
     await act(async () => scene().querySelector<HTMLButtonElement>('[data-node="callers:tests"]')!.click());
-    expect(host.querySelector('.spatial-eyebrow')?.textContent).toBe('Code that calls the hotspot');
-    expect(host.textContent).toContain('42 calls to the selected hotspot from 2 files');
+    expect(host.querySelector('.spatial-eyebrow')?.textContent).toBe('Code that calls the selected symbol');
+    expect(host.textContent).toContain('42 calls to the selected symbol from 2 files');
     const file = [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith('tests/test_main.c'))!;
     expect(file.textContent).toBe('tests/test_main.c40 calls');
     await act(async () => file.click());
@@ -345,4 +349,60 @@ it('A3: Refresh (connections) says that it runs and what it found, and keeps the
         await act(async () => refresh().click());
         expect(status()).toBe('Refresh failed at 13:46:03: daemon unavailable');
     } finally { vi.useRealTimers(); }
+});
+
+it('reads a symbol of an opened file from the whole index: its calls and its other relationships', async () => {
+    vi.mocked(loadHotspotCalls).mockResolvedValueOnce({ callers: [{ file: 'tests/api.test.ts', count: 3 }], callees: [],
+        other: [{ side: 'callers', kind: 'USAGE', files: [{ file: 'src/web/page.ts', count: 2 }] }] });
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={graph} overview={overview} view="overview" filter="" active onNavigate={vi.fn()} onView={vi.fn()} />));
+    await click('src/api'); await click('Open area →'); await click('main.ts'); await click('Open file symbols →'); await click('start');
+    expect(loadHotspotCalls).toHaveBeenCalledWith('sample', expect.objectContaining({ qualified_name: 'sample.start', file_path: 'src/api/main.ts' }), expect.anything());
+    expect(host.textContent).toContain('Whole index: called 3 times from 1 file, calls into 0 files, 2 other relationships.');
+    expect(host.textContent).toContain('Used by · 2 from 1 file');
+    // The callers stand beside the map, grouped by area.
+    expect(host.querySelector('[data-node="callers:tests"]')).not.toBeNull();
+});
+
+it('loads an opened area from the whole index when the map holds only a sample', async () => {
+    const sampled: GraphData = { ...graph, total_nodes: 500 };
+    const helper = { ...node, id: 2, name: 'helper', qualified_name: 'sample.helper', file_path: 'src/api/util.ts' };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ generation: 'g', path: 'src/api', total_nodes: 2,
+        nodes_truncated: false, edges_truncated: false, nodes: [node, helper], edges: [{ id: 7, source: 1, target: 2, type: 'CALLS' }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+        // The selection panel is made from the graph the map draws, so it can read the opened area too.
+        const panel = (drawn: GraphData | undefined) => <p data-testid="selection-panel">{drawn?.nodes.map(entry => entry.name).join(',')}</p>;
+        await act(async () => root.render(<SpatialArchitecture project="sample" graph={sampled} overview={overview} view="overview" filter="" active selectionPanel={panel} onNavigate={vi.fn()} onView={vi.fn()} />));
+        expect(fetchMock).not.toHaveBeenCalled(); // the repository view needs no path
+        await click('src/api'); await click('Open area →');
+        expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('/api/repository-map?project=sample&path=src%2Fapi');
+        expect(host.querySelector('.spatial-bottom')?.textContent).toContain('all 2 indexed symbols under src/api loaded');
+        // The file only the opened area holds is on the map.
+        expect([...host.querySelectorAll('[data-node]')].some(button => button.textContent === 'util.ts')).toBe(true);
+        await click('util.ts'); await click('Open file symbols →'); await click('helper');
+        expect(host.querySelector('[data-testid="selection-panel"]')?.textContent?.split(',')).toContain('helper');
+    } finally {
+        vi.unstubAllGlobals();
+    }
+});
+
+it('finds a symbol in the whole index from its own box, and a picked match opens its file with the symbol selected', async () => {
+    vi.mocked(useIndexSearch).mockReturnValue({ query: 'start', hits: [{ name: 'start', qualifiedName: 'sample.start', label: 'Function', filePath: 'src/api/main.ts', line: 12 }], more: false, loading: false });
+    const onFilter = vi.fn(); const onSelect = vi.fn();
+    await act(async () => root.render(<SpatialArchitecture project="sample" graph={graph} overview={overview} view="overview" filter="" active onFilter={onFilter} onSelect={onSelect} onNavigate={vi.fn()} onView={vi.fn()} />));
+    // Overview has no map filter (that is Routes'); the box only searches the index.
+    const box = host.querySelector<HTMLInputElement>('input[aria-label="Find a symbol in the whole index"]')!;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'start');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(vi.mocked(useIndexSearch)).toHaveBeenLastCalledWith('sample', 'start', true, 20);
+    const matches = host.querySelector('[aria-label="Matches in the whole index"]');
+    expect(matches?.textContent).toContain('“start” in the whole index');
+    await act(async () => matches!.querySelector('button')!.click());
+    expect(onSelect).toHaveBeenCalledWith(node);
+    // The box empties once the symbol is found; the route filter is left alone.
+    expect(box.value).toBe('');
+    expect(onFilter).not.toHaveBeenCalled();
+    vi.mocked(useIndexSearch).mockReturnValue({ hits: [], more: false, loading: false });
 });

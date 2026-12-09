@@ -103,7 +103,9 @@ describe('architecture workspace', () => {
         expect(container.querySelector('[data-testid="spatial-architecture"]')).not.toBeNull();
         expect(container.querySelector('[data-testid="atlas-architecture-content"]')).toBeNull();
         expect(container.textContent).not.toContain('Source guide and complete findings');
-        expect(container.querySelector('input[type="search"]')).toBeNull();
+        // No map filter here (that is Routes'); the only box finds a symbol in the whole index.
+        expect(container.querySelector(`input[aria-label="${text.filter}"]`)).toBeNull();
+        expect([...container.querySelectorAll('input[type="search"]')].map(input => input.getAttribute('aria-label'))).toEqual([text.findSymbol]);
         expect(container.querySelector<HTMLDetailsElement>('.spatial-map-details')?.open).toBe(false);
         expect(container.querySelector<HTMLDetailsElement>('.spatial-node-list')?.open).toBe(false);
     });
@@ -139,10 +141,11 @@ describe('architecture workspace', () => {
 
     it('offers the filter in Routes only and hands it to the service and endpoint views', async () => {
         await render({ graph: { nodes: [], edges: [], total_nodes: 0 } });
-        expect(container.querySelector('input[type="search"]')).toBeNull();
+        const filterBox = `input[aria-label="${text.filter}"]`;
+        expect(container.querySelector(filterBox)).toBeNull();
         await click('[data-view="routes"]');
         await act(async () => { await vi.dynamicImportSettled(); });
-        const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+        const search = container.querySelector<HTMLInputElement>(filterBox)!;
         expect(search.getAttribute('aria-label')).toBe(text.filter);
         await act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '/users');
@@ -152,7 +155,7 @@ describe('architecture workspace', () => {
         await click('[data-view="hotspots"]');
         expect(container.querySelector('input[type="search"]')).toBeNull();
         await click('[data-view="routes"]');
-        expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('/users');
+        expect(container.querySelector<HTMLInputElement>(filterBox)?.value).toBe('/users');
     });
 
     it('restores the view per project while discarding old hidden search filters', async () => {

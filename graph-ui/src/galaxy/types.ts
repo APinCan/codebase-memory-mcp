@@ -74,6 +74,12 @@ export interface GraphData {
     nodes: GraphNode[];
     edges: GraphEdge[];
     total_nodes: number;
+    /**
+     * How the server chose the nodes when the project has more than the budget.
+     * 'most_connected': the nodes with the most relationships, after each top folder
+     * kept a few of its own. Absent when every node fit, or for a scoped picture.
+     */
+    node_selection?: string;
     missed_graph?: MissedGraph;
     /**
      * How many relationships of each kind run from one file to another, counted over the

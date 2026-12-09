@@ -145,6 +145,12 @@ describe('die Saetze, die das Panel sagt', () => {
         expect(layoutSummary(capped, 4)).toContain('9000 nodes indexed, 4 fit the 4 node budget');
     });
 
+    it('says the capped layout holds the most connected nodes when the server picked them that way', () => {
+        const picked: GraphData = { nodes: NODES, edges: EDGES, total_nodes: 9000, node_selection: 'most_connected' };
+        expect(layoutSummary(picked, 4)).toBe(
+            `4 nodes, 4 edges from ${LAYOUT_ROUTE}; 9000 nodes indexed, the 4 most connected (every top folder keeps some) fit the 4 node budget`);
+    });
+
     it('sagt bei einem fehlenden Knoten, warum er fehlen kann', () => {
         expect(missingNodeNote('createUser')).toBe(
             `createUser is not in the loaded layout (${LAYOUT_NODE_BUDGET} node budget)`,

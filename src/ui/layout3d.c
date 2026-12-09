@@ -17,6 +17,7 @@
 #include "foundation/mem_core.h"
 #include "foundation/platform.h"
 
+#include <sqlite3.h>
 #include <yyjson/yyjson.h>
 
 #include <math.h>
@@ -438,20 +439,44 @@ static void compute_call_depth(int n, const int *es, const int *ed, int ne, cons
             free(in_d);
         }
     }
-    while (head < tail) {
-        int c = q[head++], cd = depth[c];
+    /* Each node's outgoing edges, listed once (a stable counting sort by source):
+     * the targets of node c are targets[first[c]] .. targets[first[c + 1] - 1], in
+     * edge order. The walk below then reads every edge once. Scanning all edges for
+     * every reached node instead costs nodes x edges: about 6 s of a 50,000-node
+     * layout of well-connected nodes (350,000 edges among them). */
+    int *first = calloc((size_t)n + 1, sizeof(int));
+    int *cursor = malloc((size_t)n * sizeof(int));
+    int *targets = malloc((size_t)(ne > 0 ? ne : 1) * sizeof(int));
+    if (first && cursor && targets) {
         for (int e = 0; e < ne; e++)
-            if (es[e] == c) {
-                int t = ed[e];
+            if (es[e] >= 0 && es[e] < n)
+                first[es[e] + 1]++;
+        for (int i = 0; i < n; i++) {
+            first[i + 1] += first[i];
+            cursor[i] = first[i];
+        }
+        for (int e = 0; e < ne; e++)
+            if (es[e] >= 0 && es[e] < n)
+                targets[cursor[es[e]]++] = ed[e];
+
+        while (head < tail) {
+            int c = q[head++], cd = depth[c];
+            for (int k = first[c]; k < first[c + 1]; k++) {
+                int t = targets[k];
                 if (t >= 0 && t < n && depth[t] == -1) {
                     depth[t] = cd + SKIP_ONE;
                     q[tail++] = t;
                 }
             }
+        }
     }
+    /* Not reached (or no memory for the walk): the top layer. */
     for (int i = 0; i < n; i++)
         if (depth[i] == -1)
             depth[i] = 0;
+    free(first);
+    free(cursor);
+    free(targets);
     free(q);
 }
 
@@ -498,7 +523,99 @@ static int find_node_index(const node_id_entry_t *map, int count, int64_t id) {
     return CBM_NOT_FOUND;
 }
 
+/*
+ * The order the edges leave in: by their less important end. The caller hands
+ * the nodes most important first (LAYOUT_SELECT_SQL), so an edge between the
+ * two most connected nodes comes first. A client that draws only the first M
+ * edges then still draws the densest core, instead of whichever relation type
+ * happened to be read first. Returns NULL (keep the read order) if out of memory.
+ */
+typedef struct {
+    int rank; /* index of the edge's later end in the node array */
+    int edge; /* index of the edge in es/ed */
+} edge_order_t;
+
+static int cmp_edge_order(const void *a, const void *b) {
+    const edge_order_t *x = a, *y = b;
+    if (x->rank != y->rank)
+        return x->rank < y->rank ? -1 : 1;
+    return (x->edge > y->edge) - (x->edge < y->edge);
+}
+
+static edge_order_t *edge_order(const int *es, const int *ed, int count) {
+    if (count <= 0)
+        return NULL;
+    edge_order_t *order = malloc((size_t)count * sizeof(*order));
+    if (!order)
+        return NULL;
+    for (int e = 0; e < count; e++) {
+        order[e].rank = es[e] > ed[e] ? es[e] : ed[e];
+        order[e].edge = e;
+    }
+    qsort(order, (size_t)count, sizeof(*order), cmp_edge_order);
+    return order;
+}
+
 /* ── Public API ───────────────────────────────────────────────── */
+
+/*
+ * Which nodes the galaxy draws when the project has more than max_nodes.
+ *
+ * The old rule took the first max_nodes nodes by NAME. Those nodes rarely call
+ * or import each other, so the picture showed thousands of dots and a few
+ * hundred lines. Relationships are what the galaxy is for, so now:
+ *
+ *   1. degree   = how many edges (of any type) start or end at the node;
+ *   2. floor    = each top folder ("src", "tests", "graph-ui", ...) first
+ *                 keeps its most connected nodes, together a quarter of the
+ *                 budget, so no part of the repository disappears;
+ *   3. the rest = the most connected nodes of the whole project.
+ *
+ * Ties break by id, so the same index always gives the same picture.
+ * ?1 = project, ?2 = max_nodes. The last column is the project's node count
+ * (for "5000 of 80184 nodes"). `chosen` picks ids first and the node columns
+ * are joined afterwards, so only the chosen rows carry their text around.
+ * The rows come in the same order, most important first: a client that draws
+ * only the first N of them still draws the most connected ones.
+ */
+#define LAYOUT_SELECT_SQL                                                                          \
+    "WITH ranked AS ("                                                                             \
+    "  SELECT id,"                                                                                 \
+    "    (SELECT count(*) FROM edges e WHERE e.source_id = n.id) +"                                \
+    "    (SELECT count(*) FROM edges e WHERE e.target_id = n.id) AS degree,"                       \
+    "    CASE WHEN instr(file_path, '/') > 0"                                                      \
+    "         THEN substr(file_path, 1, instr(file_path, '/') - 1) ELSE '' END AS top_folder"      \
+    "  FROM nodes n WHERE project = ?1),"                                                          \
+    "turns AS ("                                  /* 1st, 2nd, ... most connected in its folder */ \
+    "  SELECT id, degree,"                                                                         \
+    "    row_number() OVER (PARTITION BY top_folder ORDER BY degree DESC, id) AS turn"             \
+    "  FROM ranked),"                                                                              \
+    "counted AS ("                                /* folders = rows that are a folder's 1st */     \
+    "  SELECT id, degree, turn, count(*) OVER () AS total, sum(turn = 1) OVER () AS folders"       \
+    "  FROM turns),"                                                                               \
+    "chosen AS ("                                                                                  \
+    "  SELECT id, total, degree, turn <= max(1, ?2 / 4 / folders) AS reserved FROM counted"        \
+    "  ORDER BY reserved DESC, degree DESC, id LIMIT ?2) "                                         \
+    "SELECT n.id, n.label, n.name, n.qualified_name, n.file_path, n.start_line, n.end_line,"       \
+    "       n.properties, c.total "                                                                \
+    "FROM chosen c JOIN nodes n ON n.id = c.id ORDER BY c.reserved DESC, c.degree DESC, c.id"
+
+/* Copy one text column; the layout core duplicates what it keeps. */
+static char *column_copy(sqlite3_stmt *st, int col) {
+    const char *text = (const char *)sqlite3_column_text(st, col);
+    return text ? cbm_mem_strdup(CBM_MEM_CLASS_OTHER, text) : NULL;
+}
+
+static void free_selected_nodes(cbm_node_t *nodes, int n) {
+    for (int i = 0; i < n; i++) {
+        cbm_free(CBM_MEM_CLASS_OTHER, (void *)nodes[i].label);
+        cbm_free(CBM_MEM_CLASS_OTHER, (void *)nodes[i].name);
+        cbm_free(CBM_MEM_CLASS_OTHER, (void *)nodes[i].qualified_name);
+        cbm_free(CBM_MEM_CLASS_OTHER, (void *)nodes[i].file_path);
+        cbm_free(CBM_MEM_CLASS_OTHER, (void *)nodes[i].properties_json);
+    }
+    cbm_free(CBM_MEM_CLASS_OTHER, nodes);
+}
 
 cbm_layout_result_t *cbm_layout_compute(cbm_store_t *store, const char *project,
                                         cbm_layout_level_t level, const char *center_node,
@@ -510,39 +627,51 @@ cbm_layout_result_t *cbm_layout_compute(cbm_store_t *store, const char *project,
     (void)radius;
     (void)level;
 
-    /* 1. Query nodes, then hand the structs to the fetch-agnostic core (the
-     * region scope feeds cbm_layout_from_nodes its own node set). Strings in
-     * the copied structs stay borrowed from search_out until the core has
-     * duplicated them into the result. */
-    cbm_search_params_t params;
-    memset(&params, 0, sizeof(params));
-    params.project = project;
-    params.limit = max_nodes;
-    params.min_degree = -1;
-    params.max_degree = -1;
-
-    cbm_search_output_t search_out;
-    memset(&search_out, 0, sizeof(search_out));
-    if (cbm_store_search(store, &params, &search_out) != CBM_STORE_OK)
+    /* 1. Pick the nodes (see LAYOUT_SELECT_SQL), then hand them to the
+     * fetch-agnostic core (the region scope feeds cbm_layout_from_nodes its
+     * own node set). */
+    struct sqlite3 *db = cbm_store_get_db(store);
+    sqlite3_stmt *st = NULL;
+    if (!db || sqlite3_prepare_v2(db, LAYOUT_SELECT_SQL, -1, &st, NULL) != SQLITE_OK) {
+        sqlite3_finalize(st);
         return cbm_calloc(CBM_MEM_CLASS_OTHER, sizeof(cbm_layout_result_t));
-
-    int n = search_out.count, total_count = search_out.total;
-    cbm_node_t *node_arr = NULL;
-    if (n > 0) {
-        node_arr = cbm_alloc(CBM_MEM_CLASS_OTHER, (size_t)n * sizeof(cbm_node_t));
-        if (!node_arr) {
-            cbm_store_search_free(&search_out);
-            cbm_layout_result_t *r = cbm_calloc(CBM_MEM_CLASS_OTHER, sizeof(*r));
-            if (r)
-                r->total_nodes = total_count;
-            return r;
-        }
-        for (int i = 0; i < n; i++)
-            node_arr[i] = search_out.results[i].node;
     }
-    cbm_layout_result_t *result = cbm_layout_from_nodes(store, project, node_arr, n, total_count);
-    cbm_free(CBM_MEM_CLASS_OTHER, node_arr);
-    cbm_store_search_free(&search_out);
+    sqlite3_bind_text(st, 1, project, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 2, max_nodes);
+
+    /* max_nodes may be far above the project size (up to HARD_MAX_NODES), so
+     * the array grows with the rows instead of being sized up front. */
+    cbm_node_t *nodes = NULL;
+    int n = 0, cap = 0, total_count = 0;
+    while (n < max_nodes && sqlite3_step(st) == SQLITE_ROW) {
+        if (n == cap) {
+            int grown = cap ? cap * PAIR_LEN : CBM_SZ_256;
+            cbm_node_t *more =
+                cbm_realloc(CBM_MEM_CLASS_OTHER, nodes, (size_t)grown * sizeof(cbm_node_t));
+            if (!more)
+                break;
+            nodes = more;
+            cap = grown;
+        }
+        cbm_node_t *node = &nodes[n++];
+        memset(node, 0, sizeof(*node));
+        node->id = sqlite3_column_int64(st, 0);
+        node->project = project;
+        node->label = column_copy(st, 1);
+        node->name = column_copy(st, 2);
+        node->qualified_name = column_copy(st, 3);
+        node->file_path = column_copy(st, 4);
+        node->start_line = sqlite3_column_int(st, 5);
+        node->end_line = sqlite3_column_int(st, 6);
+        node->properties_json = column_copy(st, 7);
+        total_count = sqlite3_column_int(st, 8);
+    }
+    sqlite3_finalize(st);
+
+    cbm_layout_result_t *result = cbm_layout_from_nodes(store, project, nodes, n, total_count);
+    if (result)
+        result->node_selection = "most_connected";
+    free_selected_nodes(nodes, n);
     return result;
 }
 
@@ -786,11 +915,14 @@ cbm_layout_result_t *cbm_layout_from_nodes(cbm_store_t *store, const char *proje
     if (mapped > 0) {
         result->edges = calloc((size_t)mapped, sizeof(cbm_layout_edge_t));
         result->edge_count = mapped;
-        for (int e = 0; e < mapped && result->edges; e++) {
-            result->edges[e].source = nodes[es[e]].id;
-            result->edges[e].target = nodes[ed[e]].id;
-            result->edges[e].type = all_edges[e].type ? strdup(all_edges[e].type) : NULL;
+        edge_order_t *order = edge_order(es, ed, mapped);
+        for (int k = 0; k < mapped && result->edges; k++) {
+            int e = order ? order[k].edge : k;
+            result->edges[k].source = nodes[es[e]].id;
+            result->edges[k].target = nodes[ed[e]].id;
+            result->edges[k].type = all_edges[e].type ? strdup(all_edges[e].type) : NULL;
         }
+        free(order);
     }
 
     free(bodies);
@@ -877,6 +1009,8 @@ char *cbm_layout_to_json(const cbm_layout_result_t *r) {
     }
     yyjson_mut_obj_add_val(doc, root, "edges", ea);
     yyjson_mut_obj_add_int(doc, root, "total_nodes", r->total_nodes);
+    if (r->node_selection)
+        yyjson_mut_obj_add_str(doc, root, "node_selection", r->node_selection);
 
     size_t len = 0;
     yyjson_write_err write_err = {0};

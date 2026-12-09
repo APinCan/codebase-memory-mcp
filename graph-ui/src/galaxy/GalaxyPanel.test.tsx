@@ -143,7 +143,10 @@ describe('GalaxyPanel', () => {
         expect(noteText()).toBe('');
     });
 
-    it('sagt ehrlich, wenn das Subjekt nicht im geladenen Layout liegt', async () => {
+    it('sagt ehrlich, wenn das Subjekt nicht im Layout liegt und auch der Index es nicht liefert', async () => {
+        // Das Panel fragt erst den ganzen Index nach dem Subjekt (siehe
+        // GalaxyPanel.stability.test). Dieses Fake beantwortet nur /api/layout,
+        // die Index-Anfrage scheitert also, und dann bleibt der ehrliche Hinweis.
         await render(props());
         await render(props({
             focusQualifiedName: 'atlas.src.nowhere.hidden',

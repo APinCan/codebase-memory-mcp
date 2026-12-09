@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fetchRepositorySnapshot, readRepositorySnapshot, resolveRepositorySelection } from './repository-source';
+import { fetchRepositoryPath, fetchRepositorySnapshot, readRepositorySnapshot, resolveRepositorySelection, snapshotIndex, withOpenedPath } from './repository-source';
 
 describe('logical repository snapshot', () => {
     it('retains source-free route identities without inventing a source file and derives call degree only from calls', () => {
@@ -20,6 +20,14 @@ describe('logical repository snapshot', () => {
         const old = { ...snapshot.nodes[0], id: 3, start_line: 10, documentation: 'Old docs' };
         expect(resolveRepositorySelection(old, snapshot)).toMatchObject({ id: 12, start_line: 40, documentation: 'Current docs' });
         expect(resolveRepositorySelection({ ...old, qualified_name: 'p.removed' }, snapshot)).toBeUndefined();
+    });
+    it('keeps a symbol picked outside the sample while its index is current, and drops it after a reindex', () => {
+        const snapshot = readRepositorySnapshot({ generation: 'g1', indexed_at: 't1', nodes: [], edges: [] });
+        const picked = { id: 7, name: 'deep', qualified_name: 'p.deep', label: 'Function', file_path: 'src/deep.ts', x: 0, y: 0, z: 0, size: 1, color: '#999999' };
+        expect(snapshotIndex(snapshot)).toBe('g1@t1');
+        expect(resolveRepositorySelection(picked, snapshot, 'g1@t1')).toBe(picked);
+        expect(resolveRepositorySelection(picked, snapshot, 'g0@t0')).toBeUndefined();
+        expect(resolveRepositorySelection(picked, snapshot)).toBeUndefined();
     });
     it('reads the complete file-to-file table, and ignores one that is partial or malformed', () => {
         const base = { generation: 'g', nodes: [], edges: [] };
@@ -76,4 +84,39 @@ it('does not retry a malformed graph or a permanent server response', async () =
         await expect(fetchRepositorySnapshot('p', new AbortController().signal)).rejects.toThrow('HTTP 404');
         expect(fetcher).toHaveBeenCalledTimes(2);
     } finally { vi.unstubAllGlobals(); }
+});
+
+describe('an opened area or file read from the whole index', () => {
+    const sample = readRepositorySnapshot({ generation: 'g1', total_nodes: 900, nodes_truncated: true, edges_truncated: false,
+        nodes: [{ id: 1, label: 'Function', name: 'serve', file_path: 'src/ui/server.c' }],
+        edges: [], file_links: [['src/ui/server.c', 'src/store/store.c', 'CALLS', 7]], file_links_complete: true });
+    const opened = readRepositorySnapshot({ generation: 'g1', path: 'src/ui', total_nodes: 2, nodes_truncated: false, edges_truncated: false,
+        nodes: [{ id: 1, label: 'Function', name: 'serve', file_path: 'src/ui/server.c' },
+            { id: 2, label: 'Function', name: 'route', file_path: 'src/ui/routes.c' },
+            { id: 3, label: 'Function', name: 'open_store', file_path: 'src/store/store.c' }],
+        edges: [{ id: 10, source: 1, target: 2, type: 'CALLS' }, { id: 11, source: 2, target: 3, type: 'CALLS' }] });
+
+    it('adds the symbols and relations under the path to the sample, each once, and keeps the sample totals and count tables', () => {
+        const merged = withOpenedPath(sample, opened);
+        expect(merged.nodes.map(node => node.id)).toEqual([1, 2, 3]);
+        expect(merged.edges.map(edge => edge.id)).toEqual([10, 11]);
+        expect(merged.total_nodes).toBe(900);
+        expect(merged.file_links).toEqual(sample.file_links);
+        // Call counts follow the merged edges; the sample's own nodes are not changed.
+        expect(merged.nodes.find(node => node.id === 2)).toMatchObject({ in_calls: 1, out_calls: 1 });
+        expect(sample.nodes[0].out_calls).toBe(0);
+    });
+
+    it('asks the server for the path, and says which path failed', async () => {
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ generation: 'g1', nodes: [], edges: [] })));
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+            await fetchRepositoryPath('p', 'src/ui', new AbortController().signal);
+            expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('/api/repository-map?project=p&path=src%2Fui');
+            fetchMock.mockResolvedValueOnce(new Response('{}', { status: 500 }));
+            await expect(fetchRepositoryPath('p', 'src/ui', new AbortController().signal)).rejects.toThrow('The map of src/ui returned HTTP 500.');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 });

@@ -137,7 +137,10 @@ export function readGraphData(value: unknown): GraphData {
             missedGraph = { nodes: skeleton.nodes, edges: skeleton.edges, offset: { x, y, z } };
         }
     }
-    return { nodes, edges, total_nodes: num(raw['total_nodes']) ?? nodes.length, ...(missedGraph ? { missed_graph: missedGraph } : {}) };
+    const nodeSelection = typeof raw['node_selection'] === 'string' ? raw['node_selection'] : undefined;
+    return { nodes, edges, total_nodes: num(raw['total_nodes']) ?? nodes.length,
+        ...(nodeSelection ? { node_selection: nodeSelection } : {}),
+        ...(missedGraph ? { missed_graph: missedGraph } : {}) };
 }
 
 /**

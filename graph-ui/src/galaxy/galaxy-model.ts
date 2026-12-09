@@ -115,15 +115,32 @@ export function targetRefOfNode(node: GraphNode): SymbolRef | undefined {
     });
 }
 
-/** Was das Panel ueber einen geladenen Stand sagt. */
+/**
+ * Was das Panel ueber einen geladenen Stand sagt.
+ *
+ * When the project is larger than the budget, the sentence also says WHICH
+ * nodes made it in, so nobody reads the picture as the whole repository: the
+ * server keeps the most connected nodes, after every top folder kept a few.
+ */
 export function layoutSummary(data: GraphData, budget: number = LAYOUT_NODE_BUDGET): string {
     const shown = data.nodes.length;
     const total = data.total_nodes;
     const head = `${shown} nodes, ${data.edges.length} edges from ${LAYOUT_ROUTE}`;
-    if (total > shown) {
-        return `${head}; ${total} nodes indexed, ${shown} fit the ${budget} node budget`;
+    if (total <= shown) {
+        return head;
     }
-    return head;
+    const which = data.node_selection === 'most_connected'
+        ? `the ${shown} most connected (every top folder keeps some) fit the ${budget} node budget`
+        : `${shown} fit the ${budget} node budget`;
+    return `${head}; ${total} nodes indexed, ${which}`;
+}
+
+/**
+ * What the panel says while a focused symbol that the layout does not hold is read from
+ * the whole index (its neighbourhood, as if it had been picked in the search box).
+ */
+export function loadingMissingNodeNote(name: string): string {
+    return `${name} is not among the nodes the layout holds; loading its relationships from the whole index…`;
 }
 
 /** Was das Panel sagt, wenn das gesuchte Symbol nicht in der Wolke liegt. */

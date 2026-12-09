@@ -126,7 +126,7 @@ import FileImpactSummary from './impact/FileImpactSummary';
 import SourceEvidenceDrawer, { fileQualifiedName, type SourceEvidenceTarget } from './architecture/SourceEvidenceDrawer';
 import { setUiLogProject } from './app/ui-log-install';
 import DiagnosticsPanel from './diagnostics/DiagnosticsPanel';
-import { resolveRepositorySelection, useRepositorySnapshot } from './architecture/repository-source';
+import { resolveRepositorySelection, snapshotIndex, useRepositorySnapshot } from './architecture/repository-source';
 import ActivityPanel from './agents/ActivityPanel';
 import WelcomePanel from './app/WelcomePanel';
 import BrowserChatDock from './browser-ai/BrowserChatDock';
@@ -809,6 +809,9 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
     const [proactiveSelection, setProactiveSelection] = useState<{ scope: string; context: BrowserChatContext }>();
     const [galaxySelection, setGalaxySelection] = useState<GraphNode>();
     const [galaxySelectionProject, setGalaxySelectionProject] = useState('');
+    // The index a map selection was made in (snapshotIndex). A symbol from an opened area or a
+    // search match may lie outside the repository sample; it stays selected until a reindex.
+    const [galaxySelectionIndex, setGalaxySelectionIndex] = useState('');
     const finishSetup = (): void => {
         setWelcomeOpen(false);
         setWhyDismissed(true);
@@ -1544,8 +1547,8 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
     const readerFocusRange = useMemo(() => markedGraphRange
         ?? (caretLine !== undefined && caretLine > 0 ? { startLine: caretLine, endLine: caretLine } : undefined), [markedGraphRange, caretLine]);
     const activeGalaxySelection = useMemo(() => resolveRepositorySelection(
-        galaxySelectionProject === project ? galaxySelection : undefined, repositoryReading.snapshot,
-    ), [galaxySelectionProject, project, galaxySelection, repositoryReading.snapshot]);
+        galaxySelectionProject === project ? galaxySelection : undefined, repositoryReading.snapshot, galaxySelectionIndex,
+    ), [galaxySelectionProject, project, galaxySelection, repositoryReading.snapshot, galaxySelectionIndex]);
     const selectionUnavailable = Boolean(galaxySelectionProject === project && galaxySelection && repositoryReading.snapshot && !activeGalaxySelection);
     const selectionUnavailableText = 'The previous selection is absent from this bounded index snapshot. Choose a source element again to inspect its current evidence.';
     const selectedGraphSymbol = useMemo(() => hierarchySymbolOf(activeGalaxySelection, project), [activeGalaxySelection, project]);
@@ -4535,6 +4538,7 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
     const clearGraphSelection = () => {
         setGalaxySelection(undefined);
         setGalaxySelectionProject('');
+        setGalaxySelectionIndex('');
         setChatGraphSelection(undefined);
         setProactiveSelection(undefined);
     };
@@ -4544,9 +4548,12 @@ function ProjectWindowView({ projectWindow }: { projectWindow: ProjectWindow<Win
     const selectMapNode = (node: GraphNode): void => {
         setGalaxySelection(node);
         setGalaxySelectionProject(project);
+        setGalaxySelectionIndex(snapshotIndex(repositoryReading.snapshot));
     };
-    const mapSelectionPanel = selectionUnavailable ? <p role="status" className="repo-map-note">{selectionUnavailableText}</p> : activeGalaxySelection && (workspace === 'architecture' || workspace === 'galaxy') && <>
-        <SelectionContextPanel graph={evidenceGraph} selected={activeGalaxySelection}
+    // The map hands in the graph it draws: with an opened area or file that is more than the
+    // repository sample, so the evidence below a symbol from there is not missing.
+    const mapSelectionPanel = (drawn: GraphData | undefined) => selectionUnavailable ? <p role="status" className="repo-map-note">{selectionUnavailableText}</p> : activeGalaxySelection && (workspace === 'architecture' || workspace === 'galaxy') && <>
+        <SelectionContextPanel graph={drawn ?? evidenceGraph} selected={activeGalaxySelection}
             path={activeGalaxySelection.file_path ?? ''} agents={experimentalAgentsEnabled ? agents.state : undefined} onNavigate={navigateEvidence} />
     </>;
     /*

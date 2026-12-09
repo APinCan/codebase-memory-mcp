@@ -2457,7 +2457,12 @@ static void handle_atlas_repository(cbm_http_conn_t *c, const cbm_http_req_t *re
     cbm_store_t *store = atlas_open_project(c, req, project, sizeof(project));
     if (!store)
         return;
-    char *json = cbm_atlas_repository_json(store, project);
+    /* path=src/ui opens one area or file: everything the index holds there
+     * instead of the repository-wide sample (cbm_atlas_repository_path_json). */
+    char path[1024] = {0};
+    bool scoped = cbm_http_query_param(req->query, "path", path, (int)sizeof(path)) && path[0];
+    char *json = scoped ? cbm_atlas_repository_path_json(store, project, path, 20000)
+                        : cbm_atlas_repository_json(store, project);
     cbm_store_close(store);
     if (!json) {
         atlas_reply_json(c, NULL, 500, "{\"error\":\"repository map unavailable\"}");

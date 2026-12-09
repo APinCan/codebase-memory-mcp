@@ -33,6 +33,12 @@ char *cbm_atlas_repository_json(cbm_store_t *store, const char *project);
  * project has more nodes, every top-level folder and every file still gets a
  * share of the sample instead of the alphabetically first ones taking it all. */
 char *cbm_atlas_repository_json_limited(cbm_store_t *store, const char *project, int max_nodes);
+/* The map of one opened area or file (`path`, repo-relative: "src/ui" or
+ * "src/ui/server.c"): every symbol under it (up to max_nodes), every recorded
+ * relation touching one of them, and the symbol at the other end. Same JSON
+ * shape as the sample, plus "path"; without the whole-index count tables. */
+char *cbm_atlas_repository_path_json(cbm_store_t *store, const char *project, const char *path,
+                                     int max_nodes);
 
 char *cbm_atlas_tree_json(cbm_store_t *store, const char *project, const char *path);
 

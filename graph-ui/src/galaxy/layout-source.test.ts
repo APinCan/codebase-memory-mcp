@@ -55,6 +55,11 @@ describe('readGraphData', () => {
         expect(first.status).toBe('entry');
     });
 
+    it('keeps how the server chose the nodes, so the summary can say it', () => {
+        expect(readGraphData({ ...RESPONSE, node_selection: 'most_connected' }).node_selection).toBe('most_connected');
+        expect(readGraphData(RESPONSE).node_selection).toBeUndefined();
+    });
+
     it('laesst fehlende Angaben fehlen, statt sie zu erfinden', () => {
         const envVar = readGraphData(RESPONSE).nodes[1];
         expect(envVar.file_path).toBeUndefined();
